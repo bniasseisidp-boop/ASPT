@@ -22,7 +22,7 @@ Exemple de `.env` :
 
 ```dotenv
 NODE_ENV=production
-APP_ORIGIN=https://stock.example.com
+APP_ORIGIN=https://aspt.multibrain.cloud
 POSTGRES_USER=aspt_owner
 POSTGRES_PASSWORD=<mot-de-passe-postgres-produit>
 POSTGRES_DB=aspt_stock
@@ -50,6 +50,28 @@ Avant `api`, appliquez la migration depuis un conteneur disposant des scripts Pr
 ## Activer HTTPS
 
 Le frontend écoute seulement sur `127.0.0.1:8080` et doit être placé derrière un proxy inverse tel que Caddy ou Nginx. Configurez le sous-domaine pour proxifier vers `http://127.0.0.1:8080`, puis forcez HTTP vers HTTPS.
+
+Configuration du proxy à adapter dans Hostinger ou sur le serveur :
+
+```nginx
+server {
+    listen 80;
+    server_name aspt.multibrain.cloud;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name aspt.multibrain.cloud;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+```
 
 ## Initialisation du premier compte
 
