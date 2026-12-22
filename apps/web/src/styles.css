@@ -264,7 +264,7 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
 @media (max-width: 680px) {
   .auth-screen { position: relative; display: block; }
   .auth-visual { position: absolute; z-index: 1; inset: 0 0 auto; display: block; min-height: 0; height: 0; overflow: visible; padding: 0; background: transparent; pointer-events: none; }
-  .auth-visual::before, .auth-visual::after, .auth-brand, .auth-message, .auth-chart-block, .auth-chart-note, .auth-preview-metrics, .auth-stock-carousel, .auth-benefits { display: none; }
+  .auth-visual::before, .auth-visual::after, .auth-brand, .auth-message, .auth-activity-chart, .auth-chart-block, .auth-chart-note, .auth-preview-metrics, .auth-stock-carousel, .auth-benefits, .auth-developer { display: none; }
   .auth-panel { position: relative; min-height: 100dvh; height: 100dvh; padding: 25px 22px 42px; }
   .auth-mobile-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 32px; color: var(--primary-dark); font-size: 13px; }
   .auth-mobile-brand img { width: 65px; height: 50px; object-fit: contain; border: 1px solid var(--line); border-radius: 7px; }
