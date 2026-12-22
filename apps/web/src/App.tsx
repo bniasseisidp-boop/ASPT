@@ -451,6 +451,19 @@ function AuthScreen(props: {
       <section className="auth-visual">
         <a className="brand auth-brand" href="/"><img src="/logo-aspt.png" alt="Logo de l’ASPT" /><span><strong>ASPT</strong><small>GESTION DE STOCK</small></span></a>
         <div className="auth-message"><span className="kicker">ESPACE DE GESTION</span><h1>Votre stock.<br /><span>Maîtrisé, sécurisé.</span></h1><p>Une gestion claire des articles, demandes, mouvements et établissements.</p></div>
+        <svg className="auth-activity-chart" viewBox="0 0 360 112" role="presentation" aria-hidden="true">
+          <path className="auth-chart-grid" d="M18 20H342 M18 56H342 M18 92H342" />
+          <path className="auth-chart-area" d="M18 88 C58 72 72 82 104 58 S156 76 188 48 S246 62 278 34 S318 48 342 22 L342 112 L18 112 Z" />
+          <path className="auth-chart-line" d="M18 88 C58 72 72 82 104 58 S156 76 188 48 S246 62 278 34 S318 48 342 22" />
+          <g className="auth-chart-bars">
+            <rect x="62" y="82" width="7" height="18" rx="3" />
+            <rect x="112" y="68" width="7" height="32" rx="3" />
+            <rect x="162" y="74" width="7" height="26" rx="3" />
+            <rect x="212" y="52" width="7" height="48" rx="3" />
+            <rect x="262" y="58" width="7" height="42" rx="3" />
+            <rect x="312" y="38" width="7" height="62" rx="3" />
+          </g>
+        </svg>
         <div className="auth-benefits">
           <div><strong>Accès contrôlé</strong><span>Rôles et périmètres par secteur</span></div>
           <div><strong>Traçabilité complète</strong><span>Chaque opération est enregistrée</span></div>
@@ -461,6 +474,7 @@ function AuthScreen(props: {
       <section className="auth-panel">
         <div className="auth-card">
           <div className="auth-mobile-brand"><img src="/logo-aspt.png" alt="Logo de l’ASPT" /><strong>ASPT</strong></div>
+          <div className="auth-mobile-animation" aria-hidden="true"><span /><span /><span /><span /><span /></div>
           {!props.serviceReady ? (
             <>
               <span className="eyebrow">SERVICE INDISPONIBLE</span>
@@ -506,6 +520,7 @@ function AuthScreen(props: {
             </>
           )}
         </div>
+        <footer className="auth-mobile-developer">Développé par <strong>MULTI BRAIN TECH</strong></footer>
       </section>
     </main>
   );

@@ -100,6 +100,8 @@ input:focus, select:focus { border-color: #7aa4c7; box-shadow: 0 0 0 3px rgb(35 
 .qr-box img { width: 190px; height: 190px; padding: 8px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
 .text-button { padding: 6px; color: var(--primary); background: none; border: 0; font-size: 10px; }
 .auth-mobile-brand { display: none; }
+.auth-mobile-animation { display: none; }
+.auth-mobile-developer { display: none; }
 
 .app-shell { display: flex; min-height: 100vh; }
 .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 10; display: flex; width: 250px; flex-direction: column; padding: 25px 15px 14px; background: #fff; border-right: 1px solid var(--line); }
@@ -249,6 +251,7 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
 @keyframes chart-area-breathe { from { opacity: .45; } to { opacity: 1; } }
 @keyframes chart-point-pulse { 50% { transform: scale(1.7); } }
 @keyframes chart-bar-rise { from { scale: 1 .62; opacity: .5; } to { scale: 1 1; opacity: 1; } }
+@keyframes mobile-auth-bars { from { height: 5px; opacity: .55; } to { height: 24px; opacity: 1; } }
 .modal-actions { display: flex; flex: 0 0 auto; justify-content: flex-end; gap: 8px; padding: 11px 16px; border-top: 1px solid var(--line); }
 
 @media (max-width: 980px) {
@@ -262,9 +265,17 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
   .auth-screen { position: relative; display: block; }
   .auth-visual { position: absolute; z-index: 1; inset: 0 0 auto; display: block; min-height: 0; height: 0; overflow: visible; padding: 0; background: transparent; pointer-events: none; }
   .auth-visual::before, .auth-visual::after, .auth-brand, .auth-message, .auth-chart-block, .auth-chart-note, .auth-preview-metrics, .auth-stock-carousel, .auth-benefits { display: none; }
-  .auth-panel { min-height: 100vh; padding: 25px 22px; }
+  .auth-panel { position: relative; min-height: 100dvh; height: 100dvh; padding: 25px 22px 42px; }
   .auth-mobile-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 32px; color: var(--primary-dark); font-size: 13px; }
   .auth-mobile-brand img { width: 65px; height: 50px; object-fit: contain; border: 1px solid var(--line); border-radius: 7px; }
+  .auth-mobile-animation { display: flex; height: 26px; align-items: end; gap: 5px; margin: -18px 0 18px; opacity: .85; }
+  .auth-mobile-animation span { width: 18%; max-width: 42px; min-height: 5px; background: linear-gradient(180deg, #70a5c8, #235d92); border-radius: 4px 4px 1px 1px; transform-origin: bottom; animation: mobile-auth-bars 1.5s ease-in-out infinite alternate; }
+  .auth-mobile-animation span:nth-child(2) { animation-delay: -.6s; }
+  .auth-mobile-animation span:nth-child(3) { animation-delay: -1.1s; }
+  .auth-mobile-animation span:nth-child(4) { animation-delay: -.3s; }
+  .auth-mobile-animation span:nth-child(5) { animation-delay: -.8s; }
+  .auth-mobile-developer { position: absolute; right: 22px; bottom: 14px; left: 22px; display: block; color: #9aa7af; font-size: 8px; text-align: center; }
+  .auth-mobile-developer strong { color: #235d92; font-size: 8px; }
   .sidebar { position: static; width: 100%; min-height: 0; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
   .sidebar .brand { margin: 0 2px 9px; }
   .sidebar .brand img { width: 42px; height: 32px; }
@@ -315,5 +326,6 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
   .auth-chart-line { stroke-dashoffset: 0; }
   .auth-chart-bars rect { scale: 1 1; }
+  .auth-mobile-animation span { height: 16px; }
   .auth-stock-track { transform: none; }
 }
