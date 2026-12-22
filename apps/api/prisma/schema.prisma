@@ -1,0 +1,290 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  STOCK_MANAGER
+  USER
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  AWAITING_SIGNATURE
+  COMPLETED
+  CONTESTED
+}
+
+enum MovementKind {
+  ENTRY
+  ISSUE
+  ADJUSTMENT
+}
+
+enum DocumentKind {
+  RECEIPT
+  DISCHARGE
+}
+
+enum ChallengePurpose {
+  LOGIN
+  BOOTSTRAP
+}
+
+model User {
+  id                    String               @id @default(uuid()) @db.Uuid
+  email                 String               @unique @db.VarChar(254)
+  name                  String               @db.VarChar(120)
+  passwordHash          String               @db.VarChar(255)
+  role                  Role                 @default(USER)
+  active                Boolean              @default(true)
+  totpSecretEncrypted   String?              @db.Text
+  totpEnabled           Boolean              @default(false)
+  failedLoginCount      Int                  @default(0)
+  lockedUntil           DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+  memberships           UserMembership[]
+  sessions              AuthSession[]
+  challenges            TwoFactorChallenge[]
+  requestedItems        StockRequest[]       @relation("Requester")
+  createdRequests       StockRequest[]       @relation("RequestCreator")
+  approvedRequests      StockRequest[]       @relation("RequestApprover")
+  issuedRequests        StockRequest[]       @relation("RequestIssuer")
+  stockAlertRecipients  StockAlertRecipient[]
+  movements             Movement[]           @relation("MovementActor")
+  auditEvents           AuditLog[]
+
+  @@index([role, active])
+}
+
+model Establishment {
+  id          String           @id @default(uuid()) @db.Uuid
+  name        String           @unique @db.VarChar(120)
+  archivedAt  DateTime?
+  createdAt   DateTime         @default(now())
+  sectors     Sector[]
+  memberships UserMembership[]
+
+  @@index([archivedAt])
+}
+
+model Sector {
+  id             String           @id @default(uuid()) @db.Uuid
+  name           String           @db.VarChar(120)
+  establishmentId String          @db.Uuid
+  archivedAt     DateTime?
+  createdAt      DateTime         @default(now())
+  establishment  Establishment    @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  memberships    UserMembership[]
+  stockLevels    StockLevel[]
+  stockAlertRecipients StockAlertRecipient[]
+  requests       StockRequest[]
+  movements      Movement[]
+
+  @@unique([establishmentId, name])
+  @@index([establishmentId, archivedAt])
+}
+
+model UserMembership {
+  id              String        @id @default(uuid()) @db.Uuid
+  userId          String        @db.Uuid
+  establishmentId String        @db.Uuid
+  sectorId        String?       @db.Uuid
+  user            User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  establishment   Establishment @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  sector          Sector?       @relation(fields: [sectorId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, establishmentId, sectorId])
+  @@index([establishmentId, sectorId])
+}
+
+model Item {
+  id         String       @id @default(uuid()) @db.Uuid
+  name       String       @db.VarChar(160)
+  category   String       @db.VarChar(100)
+  unit       String       @db.VarChar(32)
+  threshold  Int          @default(5)
+  archivedAt DateTime?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  stock      StockLevel[]
+  requests   StockRequest[]
+  movements  Movement[]
+
+  @@unique([name, archivedAt])
+  @@index([archivedAt, category])
+}
+
+model StockLevel {
+  id        String   @id @default(uuid()) @db.Uuid
+  itemId    String   @db.Uuid
+  sectorId  String   @db.Uuid
+  quantity  Int      @default(0)
+  lastAlertAt DateTime?
+  updatedAt DateTime @updatedAt
+  item      Item     @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  sector    Sector   @relation(fields: [sectorId], references: [id], onDelete: Restrict)
+
+  @@unique([itemId, sectorId])
+  @@index([sectorId, quantity])
+}
+
+model StockRequest {
+  id             String        @id @default(uuid()) @db.Uuid
+  reference      String        @unique @db.VarChar(32)
+  requesterId    String        @db.Uuid
+  createdById    String        @db.Uuid
+  itemId         String        @db.Uuid
+  sectorId       String        @db.Uuid
+  quantity       Int
+  status         RequestStatus @default(PENDING)
+  note           String?       @db.VarChar(1000)
+  refusalReason  String?       @db.VarChar(1000)
+  requestedAt    DateTime      @default(now())
+  approvedAt     DateTime?
+  rejectedAt     DateTime?
+  issuedAt       DateTime?
+  confirmedAt    DateTime?
+  contestedAt    DateTime?
+  approvedById   String?       @db.Uuid
+  issuedById     String?       @db.Uuid
+  requester      User          @relation("Requester", fields: [requesterId], references: [id], onDelete: Restrict)
+  createdBy      User          @relation("RequestCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  approvedBy     User?         @relation("RequestApprover", fields: [approvedById], references: [id], onDelete: Restrict)
+  issuedBy       User?         @relation("RequestIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+  item           Item          @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  sector         Sector        @relation(fields: [sectorId], references: [id], onDelete: Restrict)
+  movement       Movement?
+  document       Document?
+
+  @@index([sectorId, status, requestedAt])
+  @@index([requesterId, requestedAt])
+}
+
+model Movement {
+  id         String       @id @default(uuid()) @db.Uuid
+  reference  String       @unique @db.VarChar(32)
+  kind       MovementKind
+  itemId     String       @db.Uuid
+  sectorId   String       @db.Uuid
+  actorId    String       @db.Uuid
+  requestId  String?      @unique @db.Uuid
+  correctionOfId String?  @db.Uuid
+  quantity   Int
+  delta      Int
+  note       String?      @db.VarChar(1000)
+  createdAt  DateTime     @default(now())
+  item       Item         @relation(fields: [itemId], references: [id], onDelete: Restrict)
+  sector     Sector       @relation(fields: [sectorId], references: [id], onDelete: Restrict)
+  actor      User         @relation("MovementActor", fields: [actorId], references: [id], onDelete: Restrict)
+  request    StockRequest? @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  correctionOf Movement?   @relation("MovementCorrections", fields: [correctionOfId], references: [id], onDelete: Restrict)
+  corrections Movement[]   @relation("MovementCorrections")
+  document   Document?
+
+  @@index([sectorId, createdAt])
+  @@index([itemId, createdAt])
+  @@index([correctionOfId])
+}
+
+model Document {
+  id         String       @id @default(uuid()) @db.Uuid
+  reference  String       @unique @db.VarChar(32)
+  kind       DocumentKind
+  movementId String?      @unique @db.Uuid
+  requestId  String?      @unique @db.Uuid
+  createdAt  DateTime     @default(now())
+  movement   Movement?    @relation(fields: [movementId], references: [id], onDelete: Restrict)
+  request    StockRequest? @relation(fields: [requestId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt, kind])
+}
+
+model AuthSession {
+  id             String    @id @default(uuid()) @db.Uuid
+  tokenHash      String    @unique @db.VarChar(64)
+  csrfHash       String    @db.VarChar(64)
+  userId         String    @db.Uuid
+  createdAt      DateTime  @default(now())
+  lastSeenAt     DateTime  @default(now())
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  ipAddress      String?   @db.VarChar(64)
+  userAgent      String?   @db.VarChar(512)
+  user           User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, revokedAt, expiresAt])
+}
+
+model TwoFactorChallenge {
+  id         String           @id @default(uuid()) @db.Uuid
+  tokenHash  String           @unique @db.VarChar(64)
+  userId     String           @db.Uuid
+  purpose    ChallengePurpose
+  attempts   Int              @default(0)
+  expiresAt  DateTime
+  createdAt  DateTime         @default(now())
+  user       User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId, expiresAt])
+}
+
+model LoginAttempt {
+  id             String   @id @default(uuid()) @db.Uuid
+  normalizedEmail String  @db.VarChar(254)
+  ipAddress       String  @db.VarChar(64)
+  succeeded       Boolean @default(false)
+  createdAt       DateTime @default(now())
+
+  @@index([normalizedEmail, ipAddress, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  actorId   String?  @db.Uuid
+  action    String   @db.VarChar(80)
+  entity    String   @db.VarChar(80)
+  entityId  String?  @db.VarChar(80)
+  details   Json?
+  ipAddress String?  @db.VarChar(64)
+  userAgent String?  @db.VarChar(512)
+  createdAt DateTime @default(now())
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([entity, entityId])
+}
+
+model BootstrapState {
+  id        Int      @id @default(1)
+  completed Boolean  @default(false)
+  updatedAt DateTime @updatedAt
+}
+
+model AlertSettings {
+  id                     Int      @id @default(1)
+  dailyReminderTime      String   @default("08:00") @db.VarChar(5)
+  smtpConfigEncrypted    String?  @db.Text
+  updatedAt              DateTime @updatedAt
+}
+
+model StockAlertRecipient {
+  sectorId  String   @db.Uuid
+  userId    String   @db.Uuid
+  createdAt DateTime @default(now())
+  sector    Sector   @relation(fields: [sectorId], references: [id], onDelete: Restrict)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@id([sectorId, userId])
+  @@index([userId])
+}

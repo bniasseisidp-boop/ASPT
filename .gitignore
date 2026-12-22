@@ -1,0 +1,12 @@
+node_modules/
+dist/
+apps/api/dist/
+apps/web/dist/
+apps/api/coverage/
+apps/api/src/generated/prisma/
+apps/web/.vite/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+postgres-data/

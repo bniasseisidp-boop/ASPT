@@ -1,0 +1,879 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { MovementKind, Prisma, RequestStatus, Role } from './generated/prisma/client.js';
+import * as argon2 from 'argon2';
+import { randomBytes } from 'node:crypto';
+import { PrismaService } from './prisma.service.js';
+import type {
+  CorrectReceiptDto,
+  CreateEstablishmentDto,
+  CreateItemDto,
+  CreateRequestDto,
+  CreateSectorDto,
+  CreateUserDto,
+  RequestDecisionDto,
+  StockAdjustmentDto,
+  StockEntryDto,
+  UpdateAlertRecipientsDto,
+  UpdateAlertScheduleDto,
+  UpdateSmtpSettingsDto,
+} from './data.dto.js';
+import type { AuthenticatedRequest } from './auth.guard.js';
+import { MailService } from './mail.service.js';
+import { StockAlertsService } from './stock-alerts.service.js';
+
+const ADMIN_ROLES: Role[] = [Role.SUPER_ADMIN, Role.ADMIN];
+const STOCK_ROLES: Role[] = [...ADMIN_ROLES, Role.STOCK_MANAGER];
+
+function reference(prefix: string): string {
+  const date = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+  const suffix = randomBytes(3).toString('hex').toUpperCase();
+  return `${prefix}-${date}-${suffix}`;
+}
+
+@Injectable()
+export class AppService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly mail: MailService,
+    private readonly stockAlerts: StockAlertsService,
+  ) {}
+
+  async health(): Promise<{ status: string }> {
+    await this.prisma.$queryRaw`SELECT 1`;
+    return { status: 'ok' };
+  }
+
+  async dashboard(request: AuthenticatedRequest) {
+    const sectorIds = await this.accessibleSectorIds(request);
+    const [items, requests, lowStock] = await Promise.all([
+      this.prisma.item.count({ where: { archivedAt: null } }),
+      this.prisma.stockRequest.count({
+        where: {
+          sectorId: { in: sectorIds },
+          status: RequestStatus.PENDING,
+        },
+      }),
+      this.prisma.stockLevel.findMany({
+        where: {
+          sectorId: { in: sectorIds },
+          item: { archivedAt: null },
+        },
+        include: { item: true, sector: true },
+      }),
+    ]);
+    const low = lowStock.filter((row) => row.quantity <= row.item.threshold);
+    const recent = await this.prisma.movement.findMany({
+      where: { sectorId: { in: sectorIds } },
+      include: { item: true, sector: { include: { establishment: true } }, actor: { select: { name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 8,
+    });
+    return {
+      itemCount: items,
+      pendingRequests: requests,
+      lowStockCount: low.length,
+      lowStock: low.slice(0, 8),
+      recentMovements: recent,
+    };
+  }
+
+  async listEstablishments(request: AuthenticatedRequest) {
+    if (ADMIN_ROLES.includes(request.auth.role as Role)) {
+      return this.prisma.establishment.findMany({
+        where: { archivedAt: null },
+        include: { sectors: { where: { archivedAt: null }, orderBy: { name: 'asc' } } },
+        orderBy: { name: 'asc' },
+      });
+    }
+    const memberships = await this.prisma.userMembership.findMany({
+      where: { userId: request.auth.userId },
+      select: { establishmentId: true },
+      distinct: ['establishmentId'],
+    });
+    return this.prisma.establishment.findMany({
+      where: { id: { in: memberships.map((entry) => entry.establishmentId) }, archivedAt: null },
+      include: { sectors: { where: { archivedAt: null }, orderBy: { name: 'asc' } } },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async createEstablishment(dto: CreateEstablishmentDto, request: AuthenticatedRequest) {
+    try {
+      const establishment = await this.prisma.establishment.create({
+        data: { name: dto.name.trim() },
+      });
+      await this.audit(request, 'ESTABLISHMENT_CREATED', 'Establishment', establishment.id);
+      return establishment;
+    } catch (error) {
+      if (this.isUniqueViolation(error)) throw new ConflictException('Un établissement porte déjà ce nom.');
+      throw error;
+    }
+  }
+
+  async createSector(dto: CreateSectorDto, request: AuthenticatedRequest) {
+    const establishment = await this.prisma.establishment.findFirst({
+      where: { id: dto.establishmentId, archivedAt: null },
+    });
+    if (!establishment) throw new NotFoundException('Établissement introuvable.');
+    try {
+      const sector = await this.prisma.sector.create({
+        data: { name: dto.name.trim(), establishmentId: establishment.id },
+      });
+      await this.audit(request, 'SECTOR_CREATED', 'Sector', sector.id);
+      return sector;
+    } catch (error) {
+      if (this.isUniqueViolation(error)) throw new ConflictException('Ce secteur existe déjà dans cet établissement.');
+      throw error;
+    }
+  }
+
+  async listSectors(request: AuthenticatedRequest) {
+    const sectorIds = await this.accessibleSectorIds(request);
+    return this.prisma.sector.findMany({
+      where: { id: { in: sectorIds }, archivedAt: null, establishment: { archivedAt: null } },
+      include: { establishment: { select: { id: true, name: true } } },
+      orderBy: [{ establishment: { name: 'asc' } }, { name: 'asc' }],
+    });
+  }
+
+  async listUsers(request: AuthenticatedRequest) {
+    if (!ADMIN_ROLES.includes(request.auth.role as Role)) throw new ForbiddenException();
+    return this.prisma.user.findMany({
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        active: true,
+        totpEnabled: true,
+        createdAt: true,
+        memberships: { include: { establishment: { select: { id: true, name: true } }, sector: { select: { id: true, name: true } } } },
+      },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async getAlertSettings(request: AuthenticatedRequest) {
+    if (!ADMIN_ROLES.includes(request.auth.role as Role)) throw new ForbiddenException();
+    const [settings, recipients, smtp] = await Promise.all([
+      this.prisma.alertSettings.upsert({
+        where: { id: 1 },
+        create: { id: 1 },
+        update: {},
+        select: { dailyReminderTime: true },
+      }),
+      this.prisma.stockAlertRecipient.findMany({
+        include: {
+          sector: { include: { establishment: { select: { name: true } } } },
+          user: { select: { id: true, name: true, email: true, active: true } },
+        },
+      }),
+      this.mail.publicSettings(),
+    ]);
+    return {
+      dailyReminderTime: settings.dailyReminderTime,
+      smtpConfigured: smtp.configured,
+      recipients,
+    };
+  }
+
+  async setAlertRecipients(
+    sectorId: string,
+    dto: UpdateAlertRecipientsDto,
+    request: AuthenticatedRequest,
+  ) {
+    if (!ADMIN_ROLES.includes(request.auth.role as Role)) throw new ForbiddenException();
+    const sector = await this.prisma.sector.findFirst({
+      where: { id: sectorId, archivedAt: null, establishment: { archivedAt: null } },
+      select: { id: true },
+    });
+    if (!sector) throw new NotFoundException('Secteur introuvable.');
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: dto.userIds }, active: true },
+      select: { id: true },
+    });
+    if (users.length !== dto.userIds.length) {
+      throw new ConflictException('Tous les destinataires doivent être des comptes actifs.');
+    }
+    await this.prisma.$transaction(async (transaction) => {
+      await transaction.stockAlertRecipient.deleteMany({ where: { sectorId } });
+      if (dto.userIds.length) {
+        await transaction.stockAlertRecipient.createMany({
+          data: dto.userIds.map((userId) => ({ sectorId, userId })),
+        });
+      }
+    });
+    await this.audit(request, 'STOCK_ALERT_RECIPIENTS_UPDATED', 'Sector', sectorId);
+    return this.getAlertSettings(request);
+  }
+
+  async setAlertSchedule(dto: UpdateAlertScheduleDto, request: AuthenticatedRequest) {
+    if (!ADMIN_ROLES.includes(request.auth.role as Role)) throw new ForbiddenException();
+    await this.prisma.alertSettings.upsert({
+      where: { id: 1 },
+      create: { id: 1, dailyReminderTime: dto.dailyReminderTime },
+      update: { dailyReminderTime: dto.dailyReminderTime },
+    });
+    await this.audit(request, 'STOCK_ALERT_SCHEDULE_UPDATED', 'AlertSettings', '1');
+    return this.getAlertSettings(request);
+  }
+
+  async getSmtpSettings(request: AuthenticatedRequest) {
+    if (request.auth.role !== Role.SUPER_ADMIN) throw new ForbiddenException();
+    return this.mail.publicSettings();
+  }
+
+  async setSmtpSettings(dto: UpdateSmtpSettingsDto, request: AuthenticatedRequest) {
+    if (request.auth.role !== Role.SUPER_ADMIN) throw new ForbiddenException();
+    const settings = await this.mail.updateSettings(dto);
+    await this.audit(request, 'SMTP_SETTINGS_UPDATED', 'AlertSettings', '1');
+    return settings;
+  }
+
+  async sendTestEmail(request: AuthenticatedRequest) {
+    if (request.auth.role !== Role.SUPER_ADMIN) throw new ForbiddenException();
+    const user = await this.prisma.user.findUnique({
+      where: { id: request.auth.userId },
+      select: { email: true },
+    });
+    if (!user) throw new NotFoundException('Compte super administrateur introuvable.');
+    await this.mail.send(
+      [user.email],
+      'Test de configuration email ASPT',
+      'La configuration SMTP de la plateforme ASPT fonctionne.',
+    );
+    await this.audit(request, 'SMTP_TEST_SENT', 'AlertSettings', '1');
+    return { sent: true };
+  }
+
+  async createUser(dto: CreateUserDto, request: AuthenticatedRequest) {
+    if (dto.role === Role.SUPER_ADMIN && request.auth.role !== Role.SUPER_ADMIN) {
+      throw new ForbiddenException('Seul le super administrateur peut attribuer ce rôle.');
+    }
+    if (dto.role !== Role.ADMIN && dto.role !== Role.SUPER_ADMIN && dto.memberships.length === 0) {
+      throw new ConflictException('Affectez cet utilisateur à au moins un établissement ou secteur.');
+    }
+    if (new Set(dto.memberships.map((membership) => `${membership.establishmentId}:${membership.sectorId ?? ''}`)).size !== dto.memberships.length) {
+      throw new ConflictException('Les affectations ne doivent pas être dupliquées.');
+    }
+    for (const membership of dto.memberships) {
+      if (membership.sectorId) {
+        const sector = await this.prisma.sector.findFirst({
+          where: {
+            id: membership.sectorId,
+            establishmentId: membership.establishmentId,
+            archivedAt: null,
+            establishment: { archivedAt: null },
+          },
+        });
+        if (!sector) throw new ConflictException('Une affectation secteur/établissement est invalide.');
+      } else {
+        const establishment = await this.prisma.establishment.findFirst({
+          where: { id: membership.establishmentId, archivedAt: null },
+        });
+        if (!establishment) throw new ConflictException('Une affectation établissement est invalide.');
+      }
+    }
+
+    try {
+      const user = await this.prisma.user.create({
+        data: {
+          name: dto.name.trim(),
+          email: dto.email.trim().toLowerCase(),
+          passwordHash: await argon2.hash(dto.password, {
+            type: argon2.argon2id,
+            memoryCost: 19_456,
+            timeCost: 2,
+            parallelism: 1,
+          }),
+          role: dto.role,
+          memberships: { create: dto.memberships },
+        },
+        select: { id: true, name: true, email: true, role: true, active: true },
+      });
+      await this.audit(request, 'USER_CREATED', 'User', user.id);
+      return user;
+    } catch (error) {
+      if (this.isUniqueViolation(error)) throw new ConflictException('Cette adresse e-mail est déjà utilisée.');
+      throw error;
+    }
+  }
+
+  async setUserActive(id: string, active: boolean, request: AuthenticatedRequest) {
+    if (id === request.auth.userId && !active) throw new ConflictException('Vous ne pouvez pas désactiver votre propre compte.');
+    const user = await this.prisma.user.update({
+      where: { id },
+      data: { active },
+      select: { id: true, name: true, email: true, role: true, active: true },
+    }).catch((error: unknown) => {
+      if (this.isRecordNotFound(error)) throw new NotFoundException('Utilisateur introuvable.');
+      throw error;
+    });
+    if (!active) {
+      await this.prisma.authSession.updateMany({
+        where: { userId: id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
+    await this.audit(request, active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED', 'User', id);
+    return user;
+  }
+
+  async listItems(request: AuthenticatedRequest) {
+    const sectorIds = await this.accessibleSectorIds(request);
+    return this.prisma.item.findMany({
+      where: { archivedAt: null },
+      include: {
+        stock: {
+          where: { sectorId: { in: sectorIds } },
+          include: { sector: { include: { establishment: true } } },
+          orderBy: { sector: { name: 'asc' } },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+  }
+
+  async createItem(dto: CreateItemDto, request: AuthenticatedRequest) {
+    const duplicate = await this.prisma.item.findFirst({
+      where: { name: { equals: dto.name.trim(), mode: 'insensitive' }, archivedAt: null },
+    });
+    if (duplicate) throw new ConflictException('Un article portant ce nom existe déjà.');
+    const item = await this.prisma.item.create({
+      data: {
+        name: dto.name.trim(),
+        category: dto.category.trim(),
+        unit: dto.unit.trim(),
+        threshold: dto.threshold,
+      },
+    });
+    await this.audit(request, 'ITEM_CREATED', 'Item', item.id);
+    return item;
+  }
+
+  async listStock(request: AuthenticatedRequest) {
+    const sectorIds = await this.accessibleSectorIds(request);
+    return this.prisma.stockLevel.findMany({
+      where: {
+        sectorId: { in: sectorIds },
+        item: { archivedAt: null },
+        sector: { archivedAt: null, establishment: { archivedAt: null } },
+      },
+      include: { item: true, sector: { include: { establishment: true } } },
+      orderBy: [{ item: { name: 'asc' } }, { sector: { name: 'asc' } }],
+    });
+  }
+
+  async createStockEntry(dto: StockEntryDto, request: AuthenticatedRequest) {
+    await this.assertSectorAccess(request, dto.sectorId, STOCK_ROLES);
+    const item = await this.prisma.item.findFirst({ where: { id: dto.itemId, archivedAt: null } });
+    if (!item) throw new NotFoundException('Article introuvable.');
+    const result = await this.prisma.$transaction(async (transaction) => {
+      const current = await transaction.stockLevel.findUnique({
+        where: { itemId_sectorId: { itemId: dto.itemId, sectorId: dto.sectorId } },
+        select: { quantity: true },
+      });
+      const stock = await transaction.stockLevel.upsert({
+        where: { itemId_sectorId: { itemId: dto.itemId, sectorId: dto.sectorId } },
+        create: { itemId: dto.itemId, sectorId: dto.sectorId, quantity: dto.quantity },
+        update: { quantity: { increment: dto.quantity } },
+      });
+      const movement = await transaction.movement.create({
+        data: {
+          reference: reference('MVT'),
+          kind: MovementKind.ENTRY,
+          itemId: dto.itemId,
+          sectorId: dto.sectorId,
+          actorId: request.auth.userId,
+          quantity: dto.quantity,
+          delta: dto.quantity,
+          note: dto.note?.trim() || null,
+        },
+      });
+      const document = await transaction.document.create({
+        data: { reference: reference('BR'), kind: 'RECEIPT', movementId: movement.id },
+      });
+      await this.auditInTransaction(transaction, request, 'STOCK_ENTRY_RECORDED', 'Movement', movement.id);
+      return { stock, movement, document, previousQuantity: current?.quantity ?? null };
+    }, { isolationLevel: 'Serializable' });
+    await this.stockAlerts.notifyOnLowStock(dto.itemId, dto.sectorId, result.previousQuantity, result.stock.quantity);
+    return { stock: result.stock, movement: result.movement, document: result.document };
+  }
+
+  async adjustStock(dto: StockAdjustmentDto, request: AuthenticatedRequest) {
+    await this.assertSectorAccess(request, dto.sectorId, STOCK_ROLES);
+    const item = await this.prisma.item.findFirst({ where: { id: dto.itemId, archivedAt: null } });
+    if (!item) throw new NotFoundException('Article introuvable.');
+    const result = await this.prisma.$transaction(async (transaction) => {
+      const current = await transaction.stockLevel.findUnique({
+        where: { itemId_sectorId: { itemId: dto.itemId, sectorId: dto.sectorId } },
+      });
+      const previous = current?.quantity ?? 0;
+      const delta = dto.countedQuantity - previous;
+      if (delta === 0) throw new ConflictException('Le comptage ne révèle aucun écart à corriger.');
+      const stock = await transaction.stockLevel.upsert({
+        where: { itemId_sectorId: { itemId: dto.itemId, sectorId: dto.sectorId } },
+        create: { itemId: dto.itemId, sectorId: dto.sectorId, quantity: dto.countedQuantity },
+        update: { quantity: dto.countedQuantity },
+      });
+      const movement = await transaction.movement.create({
+        data: {
+          reference: reference('INV'),
+          kind: MovementKind.ADJUSTMENT,
+          itemId: dto.itemId,
+          sectorId: dto.sectorId,
+          actorId: request.auth.userId,
+          quantity: Math.abs(delta),
+          delta,
+          note: dto.reason.trim(),
+        },
+      });
+      await this.auditInTransaction(transaction, request, 'STOCK_ADJUSTED', 'Movement', movement.id);
+      return { stock, movement, previousQuantity: current?.quantity ?? null };
+    }, { isolationLevel: 'Serializable' });
+    await this.stockAlerts.notifyOnLowStock(dto.itemId, dto.sectorId, result.previousQuantity, result.stock.quantity);
+    return { stock: result.stock, movement: result.movement };
+  }
+
+  async listRequests(request: AuthenticatedRequest) {
+    const where = await this.requestScope(request);
+    return this.prisma.stockRequest.findMany({
+      where,
+      include: {
+        item: true,
+        sector: { include: { establishment: true } },
+        requester: { select: { id: true, name: true, email: true } },
+        createdBy: { select: { id: true, name: true } },
+        approvedBy: { select: { id: true, name: true } },
+        issuedBy: { select: { id: true, name: true } },
+      },
+      orderBy: { requestedAt: 'desc' },
+      take: 500,
+    });
+  }
+
+  async createRequest(dto: CreateRequestDto, request: AuthenticatedRequest) {
+    const role = request.auth.role as Role;
+    await this.assertSectorAccess(request, dto.sectorId, [...STOCK_ROLES, Role.USER]);
+    const requesterId = dto.requesterId && STOCK_ROLES.includes(role) ? dto.requesterId : request.auth.userId;
+    if (dto.requesterId && dto.requesterId !== requesterId) {
+      throw new ForbiddenException('Vous ne pouvez pas créer une demande pour cette personne.');
+    }
+    const sector = await this.prisma.sector.findUnique({
+      where: { id: dto.sectorId },
+      select: { id: true, establishmentId: true },
+    });
+    const requester = await this.prisma.user.findFirst({
+      where: { id: requesterId, active: true },
+      include: { memberships: { where: { establishmentId: sector?.establishmentId } } },
+    });
+    if (!requester) throw new NotFoundException('Utilisateur introuvable ou inactif.');
+    const belongsToSector = requester.memberships.some(
+      (membership) => membership.sectorId === dto.sectorId || membership.sectorId === null,
+    );
+    if (!belongsToSector) throw new ForbiddenException('Le demandeur n’est pas affecté à ce secteur.');
+    const item = await this.prisma.item.findFirst({ where: { id: dto.itemId, archivedAt: null } });
+    if (!item) throw new NotFoundException('Article introuvable.');
+    try {
+      return await this.prisma.$transaction(async (transaction) => {
+        const stock = await transaction.stockLevel.findUnique({
+          where: { itemId_sectorId: { itemId: item.id, sectorId: dto.sectorId } },
+          select: { quantity: true },
+        });
+        const available = stock?.quantity ?? 0;
+        if (available < dto.quantity) {
+          throw new ConflictException(`Stock insuffisant. Quantité disponible : ${available} ${item.unit}.`);
+        }
+        const created = await transaction.stockRequest.create({
+          data: {
+            reference: reference('DEM'),
+            requesterId,
+            createdById: request.auth.userId,
+            itemId: item.id,
+            sectorId: dto.sectorId,
+            quantity: dto.quantity,
+            note: dto.note?.trim() || null,
+          },
+          include: { item: true, sector: true, requester: { select: { id: true, name: true } } },
+        });
+        await this.auditInTransaction(transaction, request, 'REQUEST_CREATED', 'StockRequest', created.id);
+        return created;
+      }, { isolationLevel: 'Serializable' });
+    } catch (error) {
+      if (this.isTransactionConflict(error)) {
+        throw new ConflictException('Le stock a changé pendant la demande. Vérifiez la quantité disponible.');
+      }
+      throw error;
+    }
+  }
+
+  async approveRequest(id: string, request: AuthenticatedRequest) {
+    const current = await this.getManageableRequest(id, request);
+    if (current.status !== RequestStatus.PENDING) throw new ConflictException('Cette demande n’est plus en attente.');
+    if (current.requesterId === request.auth.userId) throw new ForbiddenException('Une demande personnelle doit être traitée par une autre personne.');
+    const stock = await this.prisma.stockLevel.findUnique({
+      where: { itemId_sectorId: { itemId: current.itemId, sectorId: current.sectorId } },
+    });
+    if ((stock?.quantity ?? 0) < current.quantity) throw new ConflictException('Stock insuffisant pour accepter cette demande.');
+    const updated = await this.prisma.stockRequest.update({
+      where: { id },
+      data: { status: RequestStatus.APPROVED, approvedAt: new Date(), approvedById: request.auth.userId },
+    });
+    await this.audit(request, 'REQUEST_APPROVED', 'StockRequest', id);
+    return updated;
+  }
+
+  async rejectRequest(id: string, dto: RequestDecisionDto, request: AuthenticatedRequest) {
+    const current = await this.getManageableRequest(id, request);
+    if (current.status !== RequestStatus.PENDING) throw new ConflictException('Cette demande n’est plus en attente.');
+    if (current.requesterId === request.auth.userId) throw new ForbiddenException('Une demande personnelle doit être traitée par une autre personne.');
+    if (!dto.reason?.trim()) throw new ConflictException('Un motif est obligatoire pour refuser une demande.');
+    const updated = await this.prisma.stockRequest.update({
+      where: { id },
+      data: { status: RequestStatus.REJECTED, refusalReason: dto.reason.trim(), rejectedAt: new Date() },
+    });
+    await this.audit(request, 'REQUEST_REJECTED', 'StockRequest', id);
+    return updated;
+  }
+
+  async issueRequest(id: string, request: AuthenticatedRequest) {
+    const current = await this.getManageableRequest(id, request);
+    if (current.status !== RequestStatus.APPROVED) throw new ConflictException('La demande doit être acceptée avant la remise.');
+    if (current.requesterId === request.auth.userId) throw new ForbiddenException('Une autre personne doit valider votre propre retrait.');
+    const result = await this.prisma.$transaction(async (transaction) => {
+      const previousStock = await transaction.stockLevel.findUnique({
+        where: { itemId_sectorId: { itemId: current.itemId, sectorId: current.sectorId } },
+        select: { quantity: true },
+      });
+      const debited = await transaction.stockLevel.updateMany({
+        where: {
+          itemId: current.itemId,
+          sectorId: current.sectorId,
+          quantity: { gte: current.quantity },
+        },
+        data: { quantity: { decrement: current.quantity } },
+      });
+      if (debited.count !== 1) throw new ConflictException('Le stock disponible a changé. Vérifiez à nouveau la quantité.');
+      const movement = await transaction.movement.create({
+        data: {
+          reference: reference('MVT'),
+          kind: MovementKind.ISSUE,
+          itemId: current.itemId,
+          sectorId: current.sectorId,
+          actorId: request.auth.userId,
+          requestId: current.id,
+          quantity: current.quantity,
+          delta: -current.quantity,
+          note: `Remise ${current.reference}`,
+        },
+      });
+      const document = await transaction.document.create({
+        data: { reference: reference('DR'), kind: 'DISCHARGE', requestId: current.id, movementId: movement.id },
+      });
+      const updated = await transaction.stockRequest.update({
+        where: { id },
+        data: {
+          status: RequestStatus.AWAITING_SIGNATURE,
+          issuedAt: new Date(),
+          issuedById: request.auth.userId,
+        },
+      });
+      await this.auditInTransaction(transaction, request, 'REQUEST_ISSUED', 'StockRequest', id);
+      return {
+        request: updated,
+        movement,
+        document,
+        previousQuantity: previousStock?.quantity ?? 0,
+        currentQuantity: (previousStock?.quantity ?? 0) - current.quantity,
+      };
+    }, { isolationLevel: 'Serializable' });
+    await this.stockAlerts.notifyOnLowStock(
+      current.itemId,
+      current.sectorId,
+      result.previousQuantity,
+      result.currentQuantity,
+    );
+    return { request: result.request, movement: result.movement, document: result.document };
+  }
+
+  async confirmRequest(id: string, request: AuthenticatedRequest) {
+    const current = await this.prisma.stockRequest.findFirst({
+      where: { id, requesterId: request.auth.userId, status: RequestStatus.AWAITING_SIGNATURE },
+    });
+    if (!current) throw new NotFoundException('Demande en attente de confirmation introuvable.');
+    const updated = await this.prisma.stockRequest.update({
+      where: { id },
+      data: { status: RequestStatus.COMPLETED, confirmedAt: new Date() },
+    });
+    await this.audit(request, 'REQUEST_CONFIRMED', 'StockRequest', id);
+    return updated;
+  }
+
+  async contestRequest(id: string, dto: RequestDecisionDto, request: AuthenticatedRequest) {
+    const current = await this.prisma.stockRequest.findFirst({
+      where: { id, requesterId: request.auth.userId, status: RequestStatus.AWAITING_SIGNATURE },
+    });
+    if (!current) throw new NotFoundException('Demande en attente de contestation introuvable.');
+    if (!dto.reason?.trim()) throw new ConflictException('Un motif est obligatoire pour contester une remise.');
+    const updated = await this.prisma.stockRequest.update({
+      where: { id },
+      data: { status: RequestStatus.CONTESTED, contestedAt: new Date(), note: dto.reason.trim() },
+    });
+    await this.audit(request, 'REQUEST_CONTESTED', 'StockRequest', id);
+    return updated;
+  }
+
+  async correctStockEntry(id: string, dto: CorrectReceiptDto, request: AuthenticatedRequest) {
+    const original = await this.prisma.movement.findUnique({
+      where: { id },
+      include: { corrections: { select: { delta: true } } },
+    });
+    if (!original) throw new NotFoundException('Réception introuvable.');
+    await this.assertSectorAccess(request, original.sectorId, STOCK_ROLES);
+    if (original.kind !== MovementKind.ENTRY || original.correctionOfId) {
+      throw new ConflictException('Seules les réceptions initiales peuvent être corrigées.');
+    }
+
+    const currentQuantity = original.quantity + original.corrections.reduce((sum, correction) => sum + correction.delta, 0);
+    const delta = dto.quantity - currentQuantity;
+    if (delta === 0) throw new ConflictException('La nouvelle quantité est identique à la quantité enregistrée.');
+    const result = await this.prisma.$transaction(async (transaction) => {
+        const currentStock = await transaction.stockLevel.findUnique({
+          where: { itemId_sectorId: { itemId: original.itemId, sectorId: original.sectorId } },
+          select: { quantity: true },
+        });
+        if (!currentStock) throw new NotFoundException('Niveau de stock introuvable.');
+        const previousStock = currentStock.quantity;
+        const updatedStock = await transaction.stockLevel.updateMany({
+          where: {
+            itemId: original.itemId,
+            sectorId: original.sectorId,
+            ...(delta < 0 ? { quantity: { gte: -delta } } : {}),
+          },
+          data: { quantity: { increment: delta } },
+        });
+        if (updatedStock.count !== 1) {
+          throw new ConflictException('Cette correction ferait passer le stock disponible sous zéro.');
+        }
+        const correction = await transaction.movement.create({
+          data: {
+            reference: reference('COR'),
+            kind: MovementKind.ADJUSTMENT,
+            itemId: original.itemId,
+            sectorId: original.sectorId,
+            actorId: request.auth.userId,
+            quantity: Math.abs(delta),
+            delta,
+            note: `${dto.quantity === 0 ? 'Annulation' : 'Correction'} de la réception ${original.reference} : ${currentQuantity} → ${dto.quantity}.`,
+            correctionOfId: original.id,
+          },
+        });
+        await this.auditInTransaction(
+          transaction,
+          request,
+          dto.quantity === 0 ? 'STOCK_ENTRY_CANCELLED' : 'STOCK_ENTRY_CORRECTED',
+          'Movement',
+          original.id,
+          { previousQuantity: currentQuantity, newQuantity: dto.quantity, adjustment: delta },
+        );
+        return { correction, previousStock, currentStock: previousStock + delta };
+    }, { isolationLevel: 'Serializable' }).catch((error: unknown) => {
+      if (this.isTransactionConflict(error)) {
+        throw new ConflictException('Le stock a changé pendant la correction. Vérifiez à nouveau la quantité.');
+      }
+      throw error;
+    });
+    await this.stockAlerts.notifyOnLowStock(
+      original.itemId,
+      original.sectorId,
+      result.previousStock,
+      result.currentStock,
+    );
+    return result.correction;
+  }
+
+  async listMovements(request: AuthenticatedRequest) {
+    const sectorIds = await this.accessibleSectorIds(request);
+    return this.prisma.movement.findMany({
+      where: { sectorId: { in: sectorIds } },
+      include: {
+        item: true,
+        sector: { include: { establishment: true } },
+        actor: { select: { id: true, name: true } },
+        request: { select: { id: true, reference: true, status: true } },
+        document: true,
+        corrections: { select: { delta: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+  }
+
+  async listDocuments(request: AuthenticatedRequest) {
+    const sectorIds = await this.accessibleSectorIds(request);
+    const where = request.auth.role === Role.USER
+      ? { kind: 'DISCHARGE' as const, request: { requesterId: request.auth.userId } }
+      : {
+        OR: [
+          { movement: { sectorId: { in: sectorIds } } },
+          { request: { sectorId: { in: sectorIds } } },
+        ],
+      };
+    return this.prisma.document.findMany({
+      where,
+      include: {
+        movement: {
+          include: {
+            item: true,
+            sector: { include: { establishment: true } },
+            actor: { select: { name: true } },
+          },
+        },
+        request: {
+          include: {
+            item: true,
+            sector: { include: { establishment: true } },
+            requester: { select: { name: true } },
+            issuedBy: { select: { name: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async report(month: string, request: AuthenticatedRequest) {
+    if (!/^\d{4}-\d{2}$/.test(month) || Number(month.slice(5, 7)) < 1 || Number(month.slice(5, 7)) > 12) {
+      throw new ConflictException('Mois invalide. Utilisez le format AAAA-MM.');
+    }
+    const sectorIds = await this.accessibleSectorIds(request);
+    const start = new Date(`${month}-01T00:00:00.000Z`);
+    const end = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
+    const movements = await this.prisma.movement.findMany({
+      where: { sectorId: { in: sectorIds }, createdAt: { gte: start, lt: end } },
+      include: { item: true, sector: { include: { establishment: true } }, actor: { select: { name: true } } },
+      orderBy: { createdAt: 'desc' },
+    });
+    return { month, movements };
+  }
+
+  async listAudit(request: AuthenticatedRequest) {
+    if (!ADMIN_ROLES.includes(request.auth.role as Role)) throw new ForbiddenException();
+    return this.prisma.auditLog.findMany({
+      include: { actor: { select: { name: true, email: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 500,
+    });
+  }
+
+  private async accessibleSectorIds(request: AuthenticatedRequest): Promise<string[]> {
+    if (ADMIN_ROLES.includes(request.auth.role as Role)) {
+      const sectors = await this.prisma.sector.findMany({
+        where: { archivedAt: null, establishment: { archivedAt: null } },
+        select: { id: true },
+      });
+      return sectors.map((sector) => sector.id);
+    }
+    const memberships = await this.prisma.userMembership.findMany({
+      where: { userId: request.auth.userId },
+      select: { sectorId: true, establishmentId: true },
+    });
+    const explicit = memberships.flatMap((membership) => membership.sectorId ? [membership.sectorId] : []);
+    const establishmentIds = memberships.filter((membership) => !membership.sectorId).map((membership) => membership.establishmentId);
+    const scoped = establishmentIds.length
+      ? await this.prisma.sector.findMany({
+        where: { establishmentId: { in: establishmentIds }, archivedAt: null, establishment: { archivedAt: null } },
+        select: { id: true },
+      })
+      : [];
+    return [...new Set([...explicit, ...scoped.map((sector) => sector.id)])];
+  }
+
+  private async assertSectorAccess(
+    request: AuthenticatedRequest,
+    sectorId: string,
+    allowedRoles: Role[],
+  ): Promise<void> {
+    const role = request.auth.role as Role;
+    if (!allowedRoles.includes(role)) throw new ForbiddenException();
+    const sector = await this.prisma.sector.findFirst({
+      where: { id: sectorId, archivedAt: null, establishment: { archivedAt: null } },
+      select: { id: true },
+    });
+    if (!sector) throw new NotFoundException('Secteur introuvable.');
+    if (ADMIN_ROLES.includes(role)) return;
+    const accessible = await this.accessibleSectorIds(request);
+    if (!accessible.includes(sectorId)) throw new ForbiddenException('Accès à ce secteur non autorisé.');
+  }
+
+  private async requestScope(request: AuthenticatedRequest) {
+    if (ADMIN_ROLES.includes(request.auth.role as Role)) return {};
+    if (request.auth.role === Role.STOCK_MANAGER) {
+      return { sectorId: { in: await this.accessibleSectorIds(request) } };
+    }
+    return { requesterId: request.auth.userId };
+  }
+
+  private async getManageableRequest(id: string, request: AuthenticatedRequest) {
+    const current = await this.prisma.stockRequest.findUnique({ where: { id } });
+    if (!current) throw new NotFoundException('Demande introuvable.');
+    await this.assertSectorAccess(request, current.sectorId, STOCK_ROLES);
+    return current;
+  }
+
+  private async audit(
+    request: AuthenticatedRequest,
+    action: string,
+    entity: string,
+    entityId: string,
+  ): Promise<void> {
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: request.auth.userId,
+        action,
+        entity,
+        entityId,
+        ipAddress: request.ip,
+        userAgent: request.get('user-agent')?.slice(0, 512),
+      },
+    });
+  }
+
+  private async auditInTransaction(
+    transaction: Prisma.TransactionClient,
+    request: AuthenticatedRequest,
+    action: string,
+    entity: string,
+    entityId: string,
+    details?: Prisma.InputJsonValue,
+  ): Promise<void> {
+    await transaction.auditLog.create({
+      data: {
+        actorId: request.auth.userId,
+        action,
+        entity,
+        entityId,
+        ...(details ? { details } : {}),
+        ipAddress: request.ip,
+        userAgent: request.get('user-agent')?.slice(0, 512),
+      },
+    });
+  }
+
+  private isUniqueViolation(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
+  }
+
+  private isRecordNotFound(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2025';
+  }
+
+  private isTransactionConflict(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034';
+  }
+}
