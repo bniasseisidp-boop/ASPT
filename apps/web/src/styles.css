@@ -265,17 +265,18 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
   .auth-screen { position: relative; display: block; }
   .auth-visual { position: absolute; z-index: 1; inset: 0 0 auto; display: block; min-height: 0; height: 0; overflow: visible; padding: 0; background: transparent; pointer-events: none; }
   .auth-visual::before, .auth-visual::after, .auth-brand, .auth-message, .auth-activity-chart, .auth-chart-block, .auth-chart-note, .auth-preview-metrics, .auth-stock-carousel, .auth-benefits, .auth-developer { display: none; }
-  .auth-panel { position: relative; min-height: 100dvh; height: 100dvh; padding: 25px 22px 42px; }
-  .auth-mobile-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 32px; color: var(--primary-dark); font-size: 13px; }
+  .auth-panel { position: relative; min-height: 100dvh; height: 100dvh; overflow: hidden; place-items: start center; padding: max(18px, env(safe-area-inset-top)) 22px 48px; }
+  .auth-card { margin: auto 0; }
+  .auth-mobile-brand { display: flex; align-items: center; gap: 10px; margin-bottom: 24px; color: var(--primary-dark); font-size: 13px; }
   .auth-mobile-brand img { width: 65px; height: 50px; object-fit: contain; border: 1px solid var(--line); border-radius: 7px; }
-  .auth-mobile-animation { display: flex; height: 26px; align-items: end; gap: 5px; margin: -18px 0 18px; opacity: .85; }
-  .auth-mobile-animation span { width: 18%; max-width: 42px; min-height: 5px; background: linear-gradient(180deg, #70a5c8, #235d92); border-radius: 4px 4px 1px 1px; transform-origin: bottom; animation: mobile-auth-bars 1.5s ease-in-out infinite alternate; }
+  .auth-mobile-animation { display: flex; height: 22px; align-items: end; gap: 5px; margin: -10px 0 16px; opacity: .9; }
+  .auth-mobile-animation span { width: 18%; max-width: 42px; min-height: 4px; background: linear-gradient(180deg, #7ba8ca, #235d92); border-radius: 4px 4px 1px 1px; transform-origin: bottom; animation: mobile-auth-bars 1.5s ease-in-out infinite alternate; }
   .auth-mobile-animation span:nth-child(2) { animation-delay: -.6s; }
   .auth-mobile-animation span:nth-child(3) { animation-delay: -1.1s; }
   .auth-mobile-animation span:nth-child(4) { animation-delay: -.3s; }
   .auth-mobile-animation span:nth-child(5) { animation-delay: -.8s; }
-  .auth-mobile-developer { position: absolute; right: 22px; bottom: 14px; left: 22px; display: block; color: #9aa7af; font-size: 8px; text-align: center; }
-  .auth-mobile-developer strong { color: #235d92; font-size: 8px; }
+  .auth-mobile-developer { position: absolute; right: 22px; bottom: max(12px, env(safe-area-inset-bottom)); left: 22px; display: block; height: 18px; color: #96a3ac; border-top: 1px solid #edf1f3; padding-top: 7px; font-size: 7px; line-height: 1; text-align: center; letter-spacing: .35px; }
+  .auth-mobile-developer strong { color: #235d92; font-size: 7px; }
   .sidebar { position: static; width: 100%; min-height: 0; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--line); }
   .sidebar .brand { margin: 0 2px 9px; }
   .sidebar .brand img { width: 42px; height: 32px; }
