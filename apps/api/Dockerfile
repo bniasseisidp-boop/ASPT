@@ -3,7 +3,9 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/api ./apps/api
-RUN npm ci --workspace apps/api --include-workspace-root && npm run build --workspace apps/api
+RUN npm ci --workspace apps/api --include-workspace-root \
+    && MIGRATION_DATABASE_URL='postgresql://build:build@127.0.0.1:5432/build' npm run prisma:generate --workspace apps/api \
+    && npm run build --workspace apps/api
 
 FROM node:22-alpine AS runner
 WORKDIR /app
