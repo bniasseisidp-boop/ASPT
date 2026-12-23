@@ -3,6 +3,7 @@ import { AppService } from './app.service.js';
 import { MailService } from './mail.service.js';
 import { PrismaService } from './prisma.service.js';
 import { StockAlertsService } from './stock-alerts.service.js';
+import { ConfigService } from '@nestjs/config';
 
 describe('AppService', () => {
   let appService: AppService;
@@ -15,6 +16,7 @@ describe('AppService', () => {
         { provide: PrismaService, useValue: { $queryRaw: queryRaw } },
         { provide: MailService, useValue: {} },
         { provide: StockAlertsService, useValue: {} },
+        { provide: ConfigService, useValue: { get: vi.fn().mockReturnValue('https://example.org') } },
       ],
     }).compile();
 

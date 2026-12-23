@@ -28,7 +28,7 @@ type AuditEntry = { id: string; action: string; entity: string; entityId?: strin
 type AlertRecipient = { sectorId: string; userId: string; user: Pick<User, 'id' | 'name' | 'email' | 'active'>; sector: Sector };
 type AlertSettings = { dailyReminderTime: string; smtpConfigured: boolean; recipients: AlertRecipient[] };
 type SmtpSettings = { configured: boolean; host: string; port: number; secure: boolean; fromAddress: string };
-type AuthChallenge = { requiresTwoFactor: true; setupRequired: boolean; challengeToken: string; otpAuthUri?: string };
+type AuthChallenge = { requiresTwoFactor: true; setupRequired: boolean; challengeToken: string; otpAuthUri?: string; mustChangePassword?: boolean };
 
 const UNIT_GROUPS = [
   {
@@ -132,6 +132,8 @@ function App() {
   const [serviceReady, setServiceReady] = useState(false);
   const [connectionRetry, setConnectionRetry] = useState(0);
   const [authChallenge, setAuthChallenge] = useState<AuthChallenge | null>(null);
+  const [passwordChangeRequired, setPasswordChangeRequired] = useState(false);
+  const [resetPasswordToken, setResetPasswordToken] = useState('');
   const [qrImage, setQrImage] = useState('');
   const [authError, setAuthError] = useState('');
   const [pageError, setPageError] = useState('');
@@ -179,6 +181,13 @@ function App() {
     });
     return () => { active = false; };
   }, [connectionRetry]);
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.pathname === '/reset-password') {
+      setResetPasswordToken(url.searchParams.get('token') ?? '');
+    }
+  }, []);
 
   useEffect(() => {
     const otpAuthUri = authChallenge?.otpAuthUri;
@@ -290,15 +299,15 @@ function App() {
     setAuthError('');
     const form = new FormData(event.currentTarget);
     try {
-      await api('/auth/verify-2fa', {
+      const result = await api<{ user: User & { mustChangePassword?: boolean } }>('/auth/verify-2fa', {
         method: 'POST',
         body: JSON.stringify({
           challengeToken: authChallenge.challengeToken,
           code: form.get('code'),
         }),
       });
-      const currentUser = await api<User>('/auth/me');
-      setUser(currentUser);
+      setUser(result.user);
+      setPasswordChangeRequired(Boolean(result.user.mustChangePassword || authChallenge.mustChangePassword));
       setBootstrapRequired(false);
       setAuthChallenge(null);
       setPage('dashboard');
@@ -353,6 +362,22 @@ function App() {
   }
 
   if (initializing) return <main className="loading-screen" aria-live="polite">Connexion au service sécurisé…</main>;
+  if (resetPasswordToken) {
+    return <ResetPasswordScreen
+      token={resetPasswordToken}
+      busy={busy}
+      onCancel={() => {
+        setResetPasswordToken('');
+        window.history.replaceState({}, '', '/');
+      }}
+    />;
+  }
+  if (passwordChangeRequired) {
+    return <PasswordChangeScreen
+      busy={busy}
+      onComplete={() => setPasswordChangeRequired(false)}
+    />;
+  }
   if (!user) {
     return <AuthScreen
       bootstrapRequired={bootstrapRequired}
@@ -365,6 +390,9 @@ function App() {
       onAuthenticate={submitAuthentication}
       onVerify={verifyCode}
       onCancelChallenge={() => { setAuthChallenge(null); setAuthError(''); }}
+      onForgotPassword={async (email) => {
+        await api('/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) });
+      }}
     />;
   }
 
@@ -434,6 +462,89 @@ function pageSubtitle(page: PageId): string {
   return descriptions[page];
 }
 
+function PasswordChangeScreen({ busy, onComplete }: { busy: boolean; onComplete: () => void }) {
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  return (
+    <main className="password-change-screen">
+      <section className="password-change-card">
+        <img src="/logo-aspt.png" alt="Logo ASPT" />
+        <span className="eyebrow">CHANGEMENT OBLIGATOIRE</span>
+        <h1>Créez votre nouveau mot de passe</h1>
+        <p className="muted">Ce mot de passe temporaire ne pourra plus être utilisé après ce changement.</p>
+        {done ? (
+          <>
+            <p className="notice success">Mot de passe modifié avec succès.</p>
+            <button className="btn btn-primary btn-block" onClick={onComplete}>Continuer</button>
+          </>
+        ) : (
+          <form className="auth-form" onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            setError('');
+            void api('/auth/change-password', {
+              method: 'POST',
+              body: JSON.stringify({
+                currentPassword: form.get('currentPassword'),
+                newPassword: form.get('newPassword'),
+              }),
+            }).then(() => setDone(true)).catch((caught) => setError(messageOf(caught)));
+          }}>
+            <label htmlFor="currentPassword">Mot de passe actuel ou temporaire</label>
+            <input id="currentPassword" name="currentPassword" type="password" autoComplete="current-password" minLength={14} maxLength={128} required />
+            <label htmlFor="newPassword">Nouveau mot de passe</label>
+            <input id="newPassword" name="newPassword" type="password" autoComplete="new-password" minLength={14} maxLength={128} required />
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <button className="btn btn-primary btn-block" disabled={busy}>Changer le mot de passe</button>
+          </form>
+        )}
+      </section>
+    </main>
+  );
+}
+
+function ResetPasswordScreen({ token, busy, onCancel }: { token: string; busy: boolean; onCancel: () => void }) {
+  const [error, setError] = useState('');
+  const [done, setDone] = useState(false);
+  return (
+    <main className="password-change-screen">
+      <section className="password-change-card">
+        <img src="/logo-aspt.png" alt="Logo ASPT" />
+        <span className="eyebrow">RÉINITIALISATION SÉCURISÉE</span>
+        <h1>Créer un nouveau mot de passe</h1>
+        {done ? (
+          <>
+            <p className="notice success">Mot de passe réinitialisé. Vous pouvez vous reconnecter.</p>
+            <button className="btn btn-primary btn-block" onClick={onCancel}>Retour à la connexion</button>
+          </>
+        ) : (
+          <form className="auth-form" onSubmit={(event) => {
+            event.preventDefault();
+            const form = new FormData(event.currentTarget);
+            setError('');
+            void api('/auth/reset-password', {
+              method: 'POST',
+              body: JSON.stringify({
+                token,
+                code: form.get('code'),
+                password: form.get('password'),
+              }),
+            }).then(() => setDone(true)).catch((caught) => setError(messageOf(caught)));
+          }}>
+            <label htmlFor="resetCode">Code à 6 chiffres de votre application d’authentification</label>
+            <input id="resetCode" name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required />
+            <label htmlFor="resetPassword">Nouveau mot de passe</label>
+            <input id="resetPassword" name="password" type="password" autoComplete="new-password" minLength={14} maxLength={128} required />
+            {error && <p className="form-error" role="alert">{error}</p>}
+            <button className="btn btn-primary btn-block" disabled={busy}>Réinitialiser</button>
+            <button type="button" className="text-button" onClick={onCancel}>Annuler</button>
+          </form>
+        )}
+      </section>
+    </main>
+  );
+}
+
 function AuthScreen(props: {
   bootstrapRequired: boolean;
   serviceReady: boolean;
@@ -445,7 +556,10 @@ function AuthScreen(props: {
   onAuthenticate: (event: FormEvent<HTMLFormElement>) => void;
   onVerify: (event: FormEvent<HTMLFormElement>) => void;
   onCancelChallenge: () => void;
+  onForgotPassword: (email: string) => Promise<void>;
 }) {
+  const [forgotMode, setForgotMode] = useState(false);
+  const [forgotSent, setForgotSent] = useState(false);
   return (
     <main className="auth-screen">
       <section className="auth-visual">
@@ -516,6 +630,22 @@ function AuthScreen(props: {
                 {props.error && <p className="form-error" role="alert">{props.error}</p>}
                 <button className="btn btn-primary btn-block" disabled={props.busy}>{props.busy ? 'Veuillez patienter…' : props.bootstrapRequired ? 'Initialiser le compte' : 'Continuer'}</button>
               </form>
+              {!props.bootstrapRequired && (
+                forgotMode ? (
+                  <form className="auth-form" onSubmit={(event) => {
+                    event.preventDefault();
+                    const form = new FormData(event.currentTarget);
+                    void props.onForgotPassword(String(form.get('forgotEmail') ?? '')).then(() => setForgotSent(true));
+                  }}>
+                    <label htmlFor="forgotEmail">Adresse e-mail du compte</label>
+                    <input id="forgotEmail" name="forgotEmail" type="email" autoComplete="email" maxLength={254} required />
+                    <button className="btn btn-secondary btn-block" disabled={props.busy || forgotSent}>{forgotSent ? 'Demande envoyée si le compte existe' : 'Envoyer le lien de récupération'}</button>
+                    <button type="button" className="text-button" onClick={() => { setForgotMode(false); setForgotSent(false); }}>Retour à la connexion</button>
+                  </form>
+                ) : (
+                  <button type="button" className="text-button auth-forgot" onClick={() => setForgotMode(true)}>Mot de passe oublié ?</button>
+                )
+              )}
               <p className="auth-security-note">Les connexions sont protégées par une vérification à deux facteurs. Les données sont enregistrées sur le serveur.</p>
             </>
           )}
@@ -892,12 +1022,11 @@ function TeamPage({ data, user, busy, perform }: { data: Record<string, unknown>
         const establishmentId = String(form.get('establishmentId') ?? '');
         const sectorId = String(form.get('sectorId') ?? '');
         const memberships = establishmentId ? [{ establishmentId, ...(sectorId ? { sectorId } : {}) }] : [];
-        void perform('/users', { name: form.get('name'), email: form.get('email'), password: form.get('password'), role: form.get('role'), memberships }, 'POST', 'Compte créé. Remettez les identifiants de manière sécurisée à son titulaire.');
+        void perform('/users', { name: form.get('name'), email: form.get('email'), role: form.get('role'), memberships }, 'POST', 'Compte créé. Les identifiants temporaires sont envoyés par email.');
         event.currentTarget.reset();
       }}>
         <Field label="Nom complet"><input name="name" minLength={2} maxLength={120} required /></Field>
         <Field label="Adresse e-mail"><input name="email" type="email" maxLength={254} required /></Field>
-        <Field label="Mot de passe temporaire (14 caractères minimum)"><input name="password" type="password" minLength={14} maxLength={128} required /></Field>
         <Field label="Rôle"><select name="role" defaultValue="USER" required>{user.role === 'SUPER_ADMIN' && <option value="SUPER_ADMIN">Super administrateur</option>}<option value="ADMIN">Administrateur</option><option value="STOCK_MANAGER">Gestionnaire de stock</option><option value="USER">Utilisateur</option></select></Field>
         <Field label="Établissement"><select name="establishmentId"><option value="">Aucune affectation</option>{establishments.map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}</select></Field>
         <Field label="Secteur (facultatif)"><select name="sectorId"><option value="">Tous les secteurs de l’établissement</option>{sectors.map((sector) => <option value={sector.id} key={sector.id}>{sector.establishment?.name} · {sector.name}</option>)}</select></Field>

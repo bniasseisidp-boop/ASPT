@@ -102,6 +102,11 @@ input:focus, select:focus { border-color: #7aa4c7; box-shadow: 0 0 0 3px rgb(35 
 .auth-mobile-brand { display: none; }
 .auth-mobile-animation { display: none; }
 .auth-mobile-developer { display: none; }
+.auth-forgot { width: 100%; margin-top: 8px; text-align: center; }
+.password-change-screen { display: grid; min-height: 100dvh; place-items: center; padding: 24px; background: linear-gradient(145deg, #173d6b, #245f8e); }
+.password-change-card { width: min(100%, 430px); padding: 28px; background: #fff; border-radius: 12px; box-shadow: 0 20px 60px rgb(10 30 50 / 20%); }
+.password-change-card > img { width: 72px; height: 54px; margin-bottom: 18px; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; }
+.password-change-card h1 { margin: 8px 0 10px; font-size: 24px; }
 
 .app-shell { display: flex; min-height: 100vh; }
 .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 10; display: flex; width: 250px; flex-direction: column; padding: 25px 15px 14px; background: #fff; border-right: 1px solid var(--line); }

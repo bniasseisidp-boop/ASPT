@@ -6,6 +6,7 @@ import type { AuthenticatedRequest } from './auth.guard.js';
 import { MailService } from './mail.service.js';
 import { PrismaService } from './prisma.service.js';
 import { StockAlertsService } from './stock-alerts.service.js';
+import { ConfigService } from '@nestjs/config';
 
 function requestServiceWithStock(available: number) {
   const createdRequest = { id: 'request-id', quantity: available };
@@ -41,6 +42,7 @@ function requestServiceWithStock(available: number) {
       { provide: PrismaService, useValue: prisma },
       { provide: MailService, useValue: {} },
       { provide: StockAlertsService, useValue: {} },
+      { provide: ConfigService, useValue: { get: vi.fn().mockReturnValue('https://example.org') } },
     ],
   }).compile().then((module) => ({
     service: module.get(AppService),
@@ -85,6 +87,7 @@ function receiptCorrectionService(available: number) {
       { provide: PrismaService, useValue: prisma },
       { provide: MailService, useValue: {} },
       { provide: StockAlertsService, useValue: stockAlerts },
+      { provide: ConfigService, useValue: { get: vi.fn().mockReturnValue('https://example.org') } },
     ],
   }).compile().then((module) => ({
     service: module.get(AppService),

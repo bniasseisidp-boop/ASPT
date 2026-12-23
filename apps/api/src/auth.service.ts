@@ -10,9 +10,12 @@ import { Role, ChallengePurpose } from './generated/prisma/client.js';
 import { authenticator } from 'otplib';
 import * as argon2 from 'argon2';
 import type { Request, Response } from 'express';
+import { randomBytes } from 'node:crypto';
 import { PrismaService } from './prisma.service.js';
 import { createOpaqueToken, decryptSecret, encryptSecret, hashToken, safeEqual } from './security.js';
 import type { BootstrapDto, LoginDto, VerifyTwoFactorDto } from './auth.dto.js';
+import type { ForgotPasswordDto, ResetPasswordDto, ChangePasswordDto } from './auth.dto.js';
+import { MailService } from './mail.service.js';
 
 const SESSION_COOKIE = 'aspt_session';
 const CSRF_COOKIE = 'aspt_csrf';
@@ -36,6 +39,7 @@ export class AuthService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly mail: MailService,
   ) {}
 
   async csrf(response: Response): Promise<{ csrfToken: string }> {
@@ -174,7 +178,13 @@ export class AuthService {
         expiresAt: new Date(Date.now() + 5 * 60_000),
       },
     });
-    return this.challengeResponse(user, secret, challengeToken, !user.totpEnabled);
+    return this.challengeResponse(
+      user,
+      secret,
+      challengeToken,
+      !user.totpEnabled,
+      user.mustChangePassword,
+    );
   }
 
   async verifyTwoFactor(
@@ -224,6 +234,7 @@ export class AuthService {
           email: true,
           name: true,
           role: true,
+          mustChangePassword: true,
           memberships: { include: { establishment: true, sector: true } },
         },
       });
@@ -279,11 +290,136 @@ export class AuthService {
     return { success: true };
   }
 
+  async forgotPassword(email: string): Promise<{ sent: true }> {
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
+      select: { id: true, email: true, active: true, totpSecretEncrypted: true },
+    });
+    if (user?.active) {
+      const token = randomBytes(32).toString('base64url');
+      await this.prisma.passwordResetToken.deleteMany({
+        where: { userId: user.id, usedAt: null },
+      });
+      await this.prisma.passwordResetToken.create({
+        data: {
+          tokenHash: hashToken(token),
+          userId: user.id,
+          expiresAt: new Date(Date.now() + 30 * 60_000),
+        },
+      });
+      const appOrigin = this.config.get<string>('APP_ORIGIN') ?? '';
+      if (appOrigin) {
+        const link = `${appOrigin}/reset-password?token=${encodeURIComponent(token)}`;
+        const html = `
+          <div style="font-family:Arial,sans-serif;background:#f4f7fa;padding:32px;color:#17211d">
+            <div style="max-width:580px;margin:auto;background:#fff;border-radius:12px;padding:28px">
+              <img src="${appOrigin}/logo-aspt.png" alt="ASPT" style="height:58px" />
+              <h1 style="font-size:22px;color:#173d6b">Réinitialisation du mot de passe</h1>
+              <p>Utilisez ce lien pour réinitialiser votre mot de passe ASPT.</p>
+              <p>Vous devrez saisir un code issu de votre application d’authentification.</p>
+              <p><a href="${link}" style="display:inline-block;padding:12px 18px;background:#235d92;color:#fff;text-decoration:none;border-radius:7px">Réinitialiser le mot de passe</a></p>
+              <p style="font-size:12px;color:#78858f">Ce lien expire dans 30 minutes. S’il ne vient pas de vous, ignorez cet email.</p>
+            </div>
+          </div>`;
+        await this.mail.sendHtml([user.email], 'Réinitialisation de votre mot de passe ASPT', html);
+      }
+    }
+    return { sent: true };
+  }
+
+  async resetPassword(dto: ResetPasswordDto): Promise<{ success: true }> {
+    const tokenHash = hashToken(dto.token);
+    const reset = await this.prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+    if (
+      !reset
+      || reset.usedAt
+      || reset.expiresAt <= new Date()
+      || reset.attempts >= 5
+      || !reset.user.active
+    ) {
+      throw new UnauthorizedException('Lien invalide, expiré ou déjà utilisé.');
+    }
+    if (!reset.user.totpSecretEncrypted) {
+      throw new UnauthorizedException('Configurez d’abord la double authentification.');
+    }
+    const secret = decryptSecret(
+      reset.user.totpSecretEncrypted,
+      this.config.getOrThrow<string>('APP_ENCRYPTION_KEY'),
+    );
+    if (!authenticator.check(dto.code, secret)) {
+      await this.prisma.passwordResetToken.update({
+        where: { id: reset.id },
+        data: { attempts: { increment: 1 } },
+      });
+      throw new UnauthorizedException('Code d’authentification incorrect.');
+    }
+    const passwordHash = await argon2.hash(dto.password, {
+      type: argon2.argon2id,
+      memoryCost: 19_456,
+      timeCost: 2,
+      parallelism: 1,
+    });
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: reset.userId },
+        data: { passwordHash, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null },
+      }),
+      this.prisma.passwordResetToken.update({
+        where: { id: reset.id },
+        data: { usedAt: new Date() },
+      }),
+      this.prisma.authSession.updateMany({
+        where: { userId: reset.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+    return { success: true };
+  }
+
+  async changePassword(
+    userId: string,
+    sessionId: string,
+    dto: ChangePasswordDto,
+  ): Promise<{ success: true }> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { passwordHash: true, mustChangePassword: true },
+    });
+    if (!user || !(await argon2.verify(user.passwordHash, dto.currentPassword))) {
+      throw new UnauthorizedException('Mot de passe actuel incorrect.');
+    }
+    if (dto.newPassword === dto.currentPassword) {
+      throw new UnauthorizedException('Le nouveau mot de passe doit être différent du mot de passe actuel.');
+    }
+    const passwordHash = await argon2.hash(dto.newPassword, {
+      type: argon2.argon2id,
+      memoryCost: 19_456,
+      timeCost: 2,
+      parallelism: 1,
+    });
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { passwordHash, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null },
+      }),
+      this.prisma.authSession.updateMany({
+        where: { userId, id: { not: sessionId }, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+    return { success: true };
+  }
+
   private async challengeResponse(
-    user: { id: string; email: string },
+    user: { id: string; email: string; mustChangePassword?: boolean },
     secret: string,
     challengeToken: string,
     setupRequired: boolean,
+    mustChangePassword = false,
   ): Promise<unknown> {
     const challenge = await this.prisma.twoFactorChallenge.findUnique({
       where: { tokenHash: hashToken(challengeToken) },
@@ -301,6 +437,7 @@ export class AuthService {
     return {
       requiresTwoFactor: true,
       setupRequired,
+      mustChangePassword,
       challengeToken,
       ...(setupRequired
         ? { otpAuthUri: authenticator.keyuri(user.email, this.config.getOrThrow('TOTP_ISSUER'), secret) }

@@ -55,11 +55,6 @@ export class CreateUserDto {
   @MaxLength(254)
   email!: string;
 
-  @IsString()
-  @MinLength(14)
-  @MaxLength(128)
-  password!: string;
-
   @IsEnum(Role)
   role!: Role;
 

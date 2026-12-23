@@ -100,6 +100,28 @@ export class MailService {
     }
   }
 
+  async sendHtml(to: string[], subject: string, html: string): Promise<void> {
+    const stored = await this.prisma.alertSettings.findUnique({
+      where: { id: 1 },
+      select: { smtpConfigEncrypted: true },
+    });
+    if (!stored?.smtpConfigEncrypted) {
+      throw new ConflictException('Le serveur email n’est pas encore configuré par le super administrateur.');
+    }
+    const configuration = this.decrypt(stored.smtpConfigEncrypted);
+    const transporter = this.createTransporter(configuration);
+    try {
+      await transporter.sendMail({
+        from: configuration.fromAddress,
+        to,
+        subject,
+        html,
+      });
+    } finally {
+      transporter.close();
+    }
+  }
+
   private createTransporter(configuration: SmtpConfiguration): Transporter {
     return nodemailer.createTransport({
       host: configuration.host,

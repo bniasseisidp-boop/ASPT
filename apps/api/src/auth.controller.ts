@@ -3,7 +3,14 @@ import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service.js';
 import { SessionGuard, type AuthenticatedRequest } from './auth.guard.js';
-import { BootstrapDto, LoginDto, VerifyTwoFactorDto } from './auth.dto.js';
+import {
+  BootstrapDto,
+  ChangePasswordDto,
+  ForgotPasswordDto,
+  LoginDto,
+  ResetPasswordDto,
+  VerifyTwoFactorDto,
+} from './auth.dto.js';
 
 @Controller('auth')
 export class AuthController {
@@ -41,6 +48,17 @@ export class AuthController {
     return this.authService.verifyTwoFactor(dto, request, response);
   }
 
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('forgot-password')
+  forgotPassword(@Body() dto: ForgotPasswordDto) {
+    return this.authService.forgotPassword(dto.email);
+  }
+
+  @Post('reset-password')
+  resetPassword(@Body() dto: ResetPasswordDto) {
+    return this.authService.resetPassword(dto);
+  }
+
   @UseGuards(SessionGuard)
   @Get('me')
   me(@Req() request: AuthenticatedRequest) {
@@ -54,5 +72,11 @@ export class AuthController {
     @Res({ passthrough: true }) response: Response,
   ) {
     return this.authService.logout(request.auth.sessionId, response);
+  }
+
+  @UseGuards(SessionGuard)
+  @Post('change-password')
+  changePassword(@Body() dto: ChangePasswordDto, @Req() request: AuthenticatedRequest) {
+    return this.authService.changePassword(request.auth.userId, request.auth.sessionId, dto);
   }
 }

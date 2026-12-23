@@ -25,6 +25,7 @@ import type {
 import type { AuthenticatedRequest } from './auth.guard.js';
 import { MailService } from './mail.service.js';
 import { StockAlertsService } from './stock-alerts.service.js';
+import { ConfigService } from '@nestjs/config';
 
 const ADMIN_ROLES: Role[] = [Role.SUPER_ADMIN, Role.ADMIN];
 const STOCK_ROLES: Role[] = [...ADMIN_ROLES, Role.STOCK_MANAGER];
@@ -41,6 +42,7 @@ export class AppService {
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
     private readonly stockAlerts: StockAlertsService,
+    private readonly config: ConfigService,
   ) {}
 
   async health(): Promise<{ status: string }> {
@@ -280,24 +282,52 @@ export class AppService {
       }
     }
 
+    const temporaryPassword = randomBytes(18).toString('base64url');
     try {
       const user = await this.prisma.user.create({
         data: {
           name: dto.name.trim(),
           email: dto.email.trim().toLowerCase(),
-          passwordHash: await argon2.hash(dto.password, {
+          passwordHash: await argon2.hash(temporaryPassword, {
             type: argon2.argon2id,
             memoryCost: 19_456,
             timeCost: 2,
             parallelism: 1,
           }),
           role: dto.role,
+          mustChangePassword: true,
           memberships: { create: dto.memberships },
         },
         select: { id: true, name: true, email: true, role: true, active: true },
       });
       await this.audit(request, 'USER_CREATED', 'User', user.id);
-      return user;
+      const appOrigin = this.config.get<string>('APP_ORIGIN') ?? '';
+      const html = `
+        <div style="font-family:Arial,sans-serif;background:#f4f7fa;padding:32px;color:#17211d">
+          <div style="max-width:580px;margin:auto;background:#fff;border-radius:12px;padding:28px">
+            <img src="${appOrigin}/logo-aspt.png" alt="ASPT" style="height:58px" />
+            <h1 style="font-size:22px;color:#173d6b">Bienvenue sur ASPT</h1>
+            <p>Bonjour <strong>${user.name}</strong>, votre compte a été créé.</p>
+            <p>Adresse de connexion : <strong>${user.email}</strong></p>
+            <p>Mot de passe temporaire :</p>
+            <div style="padding:14px;background:#eef4f8;border-radius:8px;font-size:20px;font-weight:bold;letter-spacing:1px">${temporaryPassword}</div>
+            <p>À la première connexion, vous devrez configurer la double authentification puis remplacer ce mot de passe temporaire.</p>
+            ${appOrigin ? `<p><a href="${appOrigin}" style="display:inline-block;padding:12px 18px;background:#235d92;color:#fff;text-decoration:none;border-radius:7px">Ouvrir ASPT</a></p>` : ''}
+            <p style="font-size:12px;color:#78858f">Pour votre sécurité, ne transmettez jamais ce mot de passe par une autre voie.</p>
+          </div>
+        </div>`;
+      try {
+        await this.mail.sendHtml([user.email], 'Votre accès à la plateforme ASPT', html);
+        await this.audit(request, 'USER_INVITATION_SENT', 'User', user.id);
+        return { ...user, invitationSent: true };
+      } catch (error) {
+        await this.audit(request, 'USER_INVITATION_FAILED', 'User', user.id);
+        return {
+          ...user,
+          invitationSent: false,
+          invitationError: error instanceof Error ? error.message : 'Impossible d’envoyer l’e-mail.',
+        };
+      }
     } catch (error) {
       if (this.isUniqueViolation(error)) throw new ConflictException('Cette adresse e-mail est déjà utilisée.');
       throw error;
