@@ -233,6 +233,10 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
 .smtp-feedback { margin: 10px 14px 0; padding: 9px 11px; border-radius: 7px; font-size: 9px; }
 .smtp-feedback.success { color: #376d48; background: #f0f7f1; border: 1px solid #dfecdf; }
 .smtp-feedback.error { color: #a63e3e; background: #fff0ef; border: 1px solid #f2dddb; }
+.reset-system-panel { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 14px; padding: 14px; background: #fff7f6; border: 1px solid #f1d7d3; border-radius: 8px; }
+.reset-system-panel div { display: grid; gap: 4px; }
+.reset-system-panel strong { color: #873a35; font-size: 11px; }
+.reset-system-panel p { max-width: 760px; margin: 0; color: #8b6965; font-size: 9px; line-height: 1.55; }
 
 .modal-backdrop { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; padding: 18px; background: rgb(12 25 36 / 45%); }
 .document-modal { display: flex; width: min(900px, 100%); max-height: 92vh; flex-direction: column; overflow: hidden; background: #fff; border-radius: 10px; box-shadow: 0 20px 70px rgb(0 0 0 / 20%); }

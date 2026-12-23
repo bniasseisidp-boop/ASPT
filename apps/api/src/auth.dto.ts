@@ -74,3 +74,10 @@ export class ChangePasswordDto {
   @MaxLength(128)
   newPassword!: string;
 }
+
+export class ResetSystemDto {
+  @IsString()
+  @MinLength(14)
+  @MaxLength(128)
+  password!: string;
+}

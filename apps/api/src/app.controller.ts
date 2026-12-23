@@ -17,6 +17,7 @@ import { Role } from './generated/prisma/client.js';
 import { AppService } from './app.service.js';
 import { SessionGuard, type AuthenticatedRequest } from './auth.guard.js';
 import { Roles, RolesGuard } from './roles.guard.js';
+import { ResetSystemDto } from './auth.dto.js';
 import {
   CreateEstablishmentDto,
   CreateItemDto,
@@ -329,5 +330,11 @@ export class AppController {
   @Get('audit')
   audit(@Req() request: AuthenticatedRequest) {
     return this.appService.listAudit(request);
+  }
+
+  @Roles(Role.SUPER_ADMIN)
+  @Post('system/reset')
+  resetSystem(@Body() dto: ResetSystemDto, @Req() request: AuthenticatedRequest) {
+    return this.appService.resetSystem(dto, request);
   }
 }

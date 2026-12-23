@@ -710,7 +710,7 @@ function renderPage(
   if (page === 'reports') return <ReportsPage report={data.report as { month: string; movements: Movement[] } | undefined} month={reportMonth} setMonth={setReportMonth} />;
   if (page === 'team') return <TeamPage data={data} user={user} busy={busy} perform={perform} />;
   if (page === 'admin') return <AdminPage data={data} user={user} busy={busy} perform={perform} />;
-  return <AuditPage entries={(data.audit as AuditEntry[] | undefined) ?? []} />;
+  return <AuditPage entries={(data.audit as AuditEntry[] | undefined) ?? []} user={user} busy={busy} perform={perform} />;
 }
 
 type DashboardData = {
@@ -1325,8 +1325,18 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
   </>;
 }
 
-function AuditPage({ entries }: { entries: AuditEntry[] }) {
+function AuditPage({ entries, user, busy, perform }: { entries: AuditEntry[]; user: User; busy: boolean; perform: (path: string, body: unknown, method?: string, successText?: string) => Promise<void> }) {
   return <section className="panel"><PanelTitle title="Journal d’activité" detail="Événements consultables; aucun écran ne permet de les modifier ou de les supprimer." />
+    {user.role === 'SUPER_ADMIN' && <div className="reset-system-panel">
+      <div><strong>Réinitialiser toute la plateforme</strong><p>Supprime les données de test : utilisateurs invités, articles, stocks, demandes, mouvements, documents, secteurs et établissements. Votre compte super administrateur et la configuration SMTP sont conservés.</p></div>
+      <button className="btn btn-danger" disabled={busy} onClick={() => {
+        if (!window.confirm('Réinitialiser toute la plateforme ? Cette opération supprimera les données de test et ne pourra pas être annulée.')) return;
+        const password = window.prompt('Saisissez votre mot de passe super administrateur pour confirmer.');
+        if (!password) return;
+        if (!window.confirm('Dernière confirmation : tout effacer sauf votre compte super administrateur ?')) return;
+        void perform('/system/reset', { password }, 'POST', 'Plateforme réinitialisée. Votre compte super administrateur a été conservé.');
+      }}>Réinitialiser la plateforme</button>
+    </div>}
     <DataTable headers={['DATE', 'ACTEUR', 'ACTION', 'OBJET', 'IDENTIFIANT']} empty="Aucun événement enregistré." rows={entries.map((entry) => <tr key={entry.id}><td>{dateLabel(entry.createdAt)}</td><td>{entry.actor?.name ?? 'Système'}</td><td>{entry.action}</td><td>{entry.entity}</td><td>{entry.entityId ?? '—'}</td></tr>)} />
   </section>;
 }

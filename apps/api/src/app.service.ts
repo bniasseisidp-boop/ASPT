@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { MovementKind, Prisma, RequestStatus, Role } from './generated/prisma/client.js';
 import * as argon2 from 'argon2';
@@ -27,6 +28,7 @@ import { MailService } from './mail.service.js';
 import { StockAlertsService } from './stock-alerts.service.js';
 import { ConfigService } from '@nestjs/config';
 import PDFDocument from 'pdfkit';
+import type { ResetSystemDto } from './auth.dto.js';
 
 const ADMIN_ROLES: Role[] = [Role.SUPER_ADMIN, Role.ADMIN];
 const STOCK_ROLES: Role[] = [...ADMIN_ROLES, Role.STOCK_MANAGER];
@@ -1122,6 +1124,57 @@ export class AppService {
 
     doc.end();
     return result;
+  }
+
+  async resetSystem(dto: ResetSystemDto, request: AuthenticatedRequest) {
+    if (request.auth.role !== Role.SUPER_ADMIN) throw new ForbiddenException();
+    const superAdmin = await this.prisma.user.findUnique({
+      where: { id: request.auth.userId },
+      select: { id: true, role: true, passwordHash: true, active: true, deletedAt: true },
+    });
+    if (!superAdmin
+      || superAdmin.role !== Role.SUPER_ADMIN
+      || !superAdmin.active
+      || superAdmin.deletedAt) {
+      throw new UnauthorizedException('Compte super administrateur invalide.');
+    }
+    if (!(await argon2.verify(superAdmin.passwordHash, dto.password))) {
+      throw new UnauthorizedException('Mot de passe super administrateur incorrect.');
+    }
+
+    await this.prisma.$transaction(async (transaction) => {
+      await transaction.document.deleteMany({});
+      await transaction.movement.deleteMany({});
+      await transaction.stockRequest.deleteMany({});
+      await transaction.stockLevel.deleteMany({});
+      await transaction.stockAlertRecipient.deleteMany({});
+      await transaction.passwordResetToken.deleteMany({});
+      await transaction.twoFactorChallenge.deleteMany({});
+      await transaction.loginAttempt.deleteMany({});
+      await transaction.authSession.deleteMany({ where: { userId: { not: superAdmin.id } } });
+      await transaction.userMembership.deleteMany({ where: { userId: { not: superAdmin.id } } });
+      await transaction.auditLog.deleteMany({});
+      await transaction.user.deleteMany({ where: { id: { not: superAdmin.id } } });
+      await transaction.item.deleteMany({});
+      await transaction.sector.deleteMany({});
+      await transaction.establishment.deleteMany({});
+      await transaction.alertSettings.update({
+        where: { id: 1 },
+        data: { dailyReminderTime: '08:00' },
+      });
+      await transaction.auditLog.create({
+        data: {
+          actorId: superAdmin.id,
+          action: 'SYSTEM_RESET_COMPLETED',
+          entity: 'System',
+          entityId: '1',
+          ipAddress: request.ip,
+          userAgent: typeof request.get === 'function' ? request.get('user-agent') ?? null : null,
+        },
+      });
+    }, { isolationLevel: 'Serializable' });
+
+    return { reset: true };
   }
 
   async listAudit(request: AuthenticatedRequest) {
