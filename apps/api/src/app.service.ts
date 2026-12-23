@@ -493,6 +493,28 @@ export class AppService {
     return item;
   }
 
+  async deleteItem(id: string, request: AuthenticatedRequest) {
+    const item = await this.prisma.item.findFirst({
+      where: { id, archivedAt: null },
+      select: { id: true, name: true },
+    });
+    if (!item) throw new NotFoundException('Article introuvable.');
+    const [stockLevels, requests, movements] = await Promise.all([
+      this.prisma.stockLevel.count({ where: { itemId: id } }),
+      this.prisma.stockRequest.count({ where: { itemId: id } }),
+      this.prisma.movement.count({ where: { itemId: id } }),
+    ]);
+    if (stockLevels + requests + movements > 0) {
+      throw new ConflictException('Cet article possède encore des données de stock ou des opérations. Corrigez ou annulez-les avant la suppression.');
+    }
+    await this.prisma.item.update({
+      where: { id },
+      data: { archivedAt: new Date() },
+    });
+    await this.audit(request, 'ITEM_DELETED', 'Item', id);
+    return { deleted: true };
+  }
+
   async listStock(request: AuthenticatedRequest) {
     const sectorIds = await this.accessibleSectorIds(request);
     return this.prisma.stockLevel.findMany({
@@ -577,6 +599,25 @@ export class AppService {
     return { stock: result.stock, movement: result.movement };
   }
 
+  async deleteStockLevel(id: string, request: AuthenticatedRequest) {
+    const level = await this.prisma.stockLevel.findUnique({
+      where: { id },
+      include: { item: true, sector: true },
+    });
+    if (!level) throw new NotFoundException('Niveau de stock introuvable.');
+    await this.assertSectorAccess(request, level.sectorId, STOCK_ROLES);
+    const [requests, movements] = await Promise.all([
+      this.prisma.stockRequest.count({ where: { itemId: level.itemId, sectorId: level.sectorId } }),
+      this.prisma.movement.count({ where: { itemId: level.itemId, sectorId: level.sectorId } }),
+    ]);
+    if (requests + movements > 0 || level.quantity !== 0) {
+      throw new ConflictException('Cette quantité ne peut pas être supprimée tant qu’elle est reliée à des opérations ou qu’elle n’est pas à zéro.');
+    }
+    await this.prisma.stockLevel.delete({ where: { id } });
+    await this.audit(request, 'STOCK_LEVEL_DELETED', 'StockLevel', id);
+    return { deleted: true };
+  }
+
   async listRequests(request: AuthenticatedRequest) {
     const where = await this.requestScope(request);
     return this.prisma.stockRequest.findMany({
@@ -647,6 +688,23 @@ export class AppService {
       }
       throw error;
     }
+  }
+
+  async deleteRequest(id: string, request: AuthenticatedRequest) {
+    const current = await this.prisma.stockRequest.findUnique({
+      where: { id },
+      include: { movement: true, document: true },
+    });
+    if (!current) throw new NotFoundException('Demande introuvable.');
+    await this.assertSectorAccess(request, current.sectorId, STOCK_ROLES);
+    if (current.status === RequestStatus.PENDING
+      || current.status === RequestStatus.REJECTED
+      || current.status === RequestStatus.CONTESTED) {
+      await this.prisma.stockRequest.delete({ where: { id } });
+      await this.audit(request, 'REQUEST_DELETED', 'StockRequest', id);
+      return { deleted: true };
+    }
+    throw new ConflictException('Une demande validée ou remise ne peut pas être supprimée sans annuler son historique.');
   }
 
   async approveRequest(id: string, request: AuthenticatedRequest) {
@@ -851,6 +909,28 @@ export class AppService {
     });
   }
 
+  async deleteMovement(id: string, request: AuthenticatedRequest) {
+    const movement = await this.prisma.movement.findUnique({
+      where: { id },
+      include: {
+        document: true,
+        request: true,
+        corrections: { select: { id: true } },
+      },
+    });
+    if (!movement) throw new NotFoundException('Mouvement introuvable.');
+    await this.assertSectorAccess(request, movement.sectorId, STOCK_ROLES);
+    if (movement.document
+      || movement.request
+      || movement.corrections.length > 0
+      || movement.kind !== MovementKind.ADJUSTMENT) {
+      throw new ConflictException('Ce mouvement fait partie d’une opération traçable et ne peut pas être supprimé. Utilisez une correction.');
+    }
+    await this.prisma.movement.delete({ where: { id } });
+    await this.audit(request, 'MOVEMENT_DELETED', 'Movement', id);
+    return { deleted: true };
+  }
+
   async listDocuments(request: AuthenticatedRequest) {
     const sectorIds = await this.accessibleSectorIds(request);
     const where = request.auth.role === Role.USER
@@ -882,6 +962,22 @@ export class AppService {
       },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  async deleteDocument(id: string, request: AuthenticatedRequest) {
+    const document = await this.prisma.document.findUnique({
+      where: { id },
+      include: {
+        movement: { select: { sectorId: true } },
+        request: { select: { sectorId: true } },
+      },
+    });
+    if (!document) throw new NotFoundException('Document introuvable.');
+    const sectorId = document.movement?.sectorId ?? document.request?.sectorId;
+    if (sectorId) await this.assertSectorAccess(request, sectorId, STOCK_ROLES);
+    await this.prisma.document.delete({ where: { id } });
+    await this.audit(request, 'DOCUMENT_DELETED', 'Document', id);
+    return { deleted: true };
   }
 
   async report(month: string, request: AuthenticatedRequest) {

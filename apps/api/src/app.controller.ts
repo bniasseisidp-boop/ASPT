@@ -166,6 +166,15 @@ export class AppController {
     return this.appService.createItem(dto, request);
   }
 
+  @Roles(...ADMIN)
+  @Delete('items/:id')
+  deleteItem(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.appService.deleteItem(id, request);
+  }
+
   @Get('stock')
   stock(@Req() request: AuthenticatedRequest) {
     return this.appService.listStock(request);
@@ -181,6 +190,15 @@ export class AppController {
   @Post('stock/adjustments')
   adjustStock(@Body() dto: StockAdjustmentDto, @Req() request: AuthenticatedRequest) {
     return this.appService.adjustStock(dto, request);
+  }
+
+  @Roles(...STOCK_MANAGEMENT)
+  @Delete('stock/:id')
+  deleteStockLevel(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.appService.deleteStockLevel(id, request);
   }
 
   @Get('requests')
@@ -215,6 +233,15 @@ export class AppController {
     return this.appService.issueRequest(id, request);
   }
 
+  @Roles(...STOCK_MANAGEMENT)
+  @Delete('requests/:id')
+  deleteRequest(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.appService.deleteRequest(id, request);
+  }
+
   @Patch('requests/:id/confirm')
   confirmRequest(@Param('id', ParseUUIDPipe) id: string, @Req() request: AuthenticatedRequest) {
     return this.appService.confirmRequest(id, request);
@@ -244,9 +271,27 @@ export class AppController {
     return this.appService.correctStockEntry(id, dto, request);
   }
 
+  @Roles(...STOCK_MANAGEMENT)
+  @Delete('movements/:id')
+  deleteMovement(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.appService.deleteMovement(id, request);
+  }
+
   @Get('documents')
   documents(@Req() request: AuthenticatedRequest) {
     return this.appService.listDocuments(request);
+  }
+
+  @Roles(...STOCK_MANAGEMENT)
+  @Delete('documents/:id')
+  deleteDocument(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.appService.deleteDocument(id, request);
   }
 
   @Get('reports')

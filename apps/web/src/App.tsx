@@ -706,7 +706,7 @@ function renderPage(
   if (page === 'stock') return <StockPage data={data} user={user} busy={busy} perform={perform} />;
   if (page === 'requests') return <RequestsPage data={data} user={user} busy={busy} perform={perform} />;
   if (page === 'movements') return <MovementsPage movements={(data.movements as Movement[] | undefined) ?? []} user={user} busy={busy} perform={perform} />;
-  if (page === 'documents') return <DocumentsPage documents={(data.documents as DocumentRecord[] | undefined) ?? []} setPreview={setDocumentPreview} />;
+  if (page === 'documents') return <DocumentsPage documents={(data.documents as DocumentRecord[] | undefined) ?? []} setPreview={setDocumentPreview} user={user} busy={busy} perform={perform} />;
   if (page === 'reports') return <ReportsPage report={data.report as { month: string; movements: Movement[] } | undefined} month={reportMonth} setMonth={setReportMonth} />;
   if (page === 'team') return <TeamPage data={data} user={user} busy={busy} perform={perform} />;
   if (page === 'admin') return <AdminPage data={data} user={user} busy={busy} perform={perform} />;
@@ -875,9 +875,15 @@ function StockPage({ data, user, busy, perform }: { data: Record<string, unknown
       </form>
     </section>}
     <section className="panel"><div className="toolbar"><input aria-label="Rechercher un article" placeholder="Rechercher un article…" value={filter} onChange={(event) => setFilter(event.target.value)} /><span className="toolbar-spacer" /><span>{stock.length} niveaux de stock · {items.length} articles</span></div>
-      <DataTable headers={['ARTICLE', 'CATÉGORIE', 'SECTEUR', 'DISPONIBLE', 'SEUIL']} empty="Aucun article n’est encore enregistré." rows={visibleItems.flatMap((item) => {
+      <DataTable headers={['ARTICLE', 'CATÉGORIE', 'SECTEUR', 'DISPONIBLE', 'SEUIL', 'ACTION']} empty="Aucun article n’est encore enregistré." rows={visibleItems.flatMap((item) => {
         const levels = stock.filter((level) => level.item.id === item.id);
-        return levels.length ? levels.map((level) => <tr key={level.id}><td><strong>{item.name}</strong><small>{item.unit}</small></td><td>{item.category}</td><td>{level.sector.establishment?.name} · {level.sector.name}</td><td className={level.quantity <= item.threshold ? 'warning-text' : ''}>{numberLabel(level.quantity)} {item.unit}</td><td>{numberLabel(item.threshold)} {item.unit}</td></tr>) : [<tr key={`${item.id}-empty`}><td><strong>{item.name}</strong><small>{item.unit}</small></td><td>{item.category}</td><td>—</td><td>0 {item.unit}</td><td>{numberLabel(item.threshold)} {item.unit}</td></tr>];
+        return levels.length ? levels.map((level) => <tr key={level.id}><td><strong>{item.name}</strong><small>{item.unit}</small></td><td>{item.category}</td><td>{level.sector.establishment?.name} · {level.sector.name}</td><td className={level.quantity <= item.threshold ? 'warning-text' : ''}>{numberLabel(level.quantity)} {item.unit}</td><td>{numberLabel(item.threshold)} {item.unit}</td><td><div className="table-actions">{isStockManager(user.role) && level.quantity === 0 && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
+          if (window.confirm(`Supprimer la quantité zéro de « ${item.name} » dans ce secteur ?`)) void perform(`/stock/${level.id}`, {}, 'DELETE', 'Quantité supprimée.');
+        }}>Supprimer quantité</button>} {isAdmin(user.role) && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
+          if (window.confirm(`Supprimer l’article « ${item.name} » ?`)) void perform(`/items/${item.id}`, {}, 'DELETE', 'Article supprimé.');
+        }}>Supprimer article</button>}</div></td></tr>) : [<tr key={`${item.id}-empty`}><td><strong>{item.name}</strong><small>{item.unit}</small></td><td>{item.category}</td><td>—</td><td>0 {item.unit}</td><td>{numberLabel(item.threshold)} {item.unit}</td><td>{isAdmin(user.role) && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
+          if (window.confirm(`Supprimer l’article « ${item.name} » ?`)) void perform(`/items/${item.id}`, {}, 'DELETE', 'Article supprimé.');
+        }}>Supprimer article</button>}</td></tr>];
       })} />
     </section>
   </>;
@@ -941,6 +947,9 @@ function RequestsPage({ data, user, busy, perform }: { data: Record<string, unkn
         <td className="table-actions">{adminOrManager && request.status === 'PENDING' && <><button className="btn btn-small btn-secondary" disabled={busy} onClick={() => { const reason = window.prompt('Motif du refus'); if (reason?.trim()) void perform(`/requests/${request.id}/reject`, { reason }, 'PATCH', 'Demande refusée.'); }}>Refuser</button><button className="btn btn-small btn-primary" disabled={busy} onClick={() => void perform(`/requests/${request.id}/approve`, {}, 'PATCH', 'Demande acceptée.')}>Accepter</button></>}
           {adminOrManager && request.status === 'APPROVED' && <button className="btn btn-small btn-primary" disabled={busy} onClick={() => void perform(`/requests/${request.id}/issue`, {}, 'PATCH', 'Remise effectuée; le stock a été débité.')}>Enregistrer la remise</button>}
           {!adminOrManager && request.status === 'AWAITING_SIGNATURE' && <><button className="btn btn-small btn-primary" disabled={busy} onClick={() => void perform(`/requests/${request.id}/confirm`, {}, 'PATCH', 'Remise confirmée.')}>Confirmer la remise</button><button className="btn btn-small btn-secondary" disabled={busy} onClick={() => { const reason = window.prompt('Expliquez la contestation'); if (reason?.trim()) void perform(`/requests/${request.id}/contest`, { reason }, 'PATCH', 'Contestation transmise à l’administration.'); }}>Contester</button></>}
+          {adminOrManager && ['PENDING', 'REJECTED', 'CONTESTED'].includes(request.status) && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
+            if (window.confirm(`Supprimer la demande ${request.reference} ?`)) void perform(`/requests/${request.id}`, {}, 'DELETE', 'Demande supprimée.');
+          }}>Supprimer</button>}
         </td>
       </tr>)} />
     </section>
@@ -980,17 +989,21 @@ function MovementsPage({ movements, user, busy = false, perform }: {
   }
 
   return <section className="panel"><PanelTitle title="Historique des mouvements" detail={`${movements.length} opération(s) accessibles`} />
-    <DataTable headers={['RÉFÉRENCE', 'TYPE', 'ARTICLE', 'SECTEUR', 'QUANTITÉ', 'AUTEUR', 'DATE', 'MOTIF', 'ACTION']} empty="Aucun mouvement enregistré." rows={movements.map((movement) => <tr key={movement.id}><td><strong>{movement.reference}</strong></td><td><Status status={movement.kind} /></td><td>{movement.item.name}</td><td>{movement.sector.establishment?.name} · {movement.sector.name}</td><td className={movement.delta < 0 ? 'warning-text' : ''}>{movement.delta > 0 ? '+' : ''}{numberLabel(movement.delta)} {movement.item.unit}{movement.corrections?.length ? <small>Corrections : {numberLabel(movement.corrections.reduce((sum, correction) => sum + correction.delta, 0))} {movement.item.unit}</small> : null}</td><td>{movement.actor.name}</td><td>{dateLabel(movement.createdAt)}</td><td>{movement.note || '—'}</td><td>{user && isStockManager(user.role) && movement.kind === 'ENTRY' && <button className="btn btn-small btn-secondary" disabled={busy} onClick={() => correctReceipt(movement)}>{(movement.corrections?.length ?? 0) > 0 ? 'Corriger' : 'Modifier / annuler'}</button>}</td></tr>)} />
+    <DataTable headers={['RÉFÉRENCE', 'TYPE', 'ARTICLE', 'SECTEUR', 'QUANTITÉ', 'AUTEUR', 'DATE', 'MOTIF', 'ACTION']} empty="Aucun mouvement enregistré." rows={movements.map((movement) => <tr key={movement.id}><td><strong>{movement.reference}</strong></td><td><Status status={movement.kind} /></td><td>{movement.item.name}</td><td>{movement.sector.establishment?.name} · {movement.sector.name}</td><td className={movement.delta < 0 ? 'warning-text' : ''}>{movement.delta > 0 ? '+' : ''}{numberLabel(movement.delta)} {movement.item.unit}{movement.corrections?.length ? <small>Corrections : {numberLabel(movement.corrections.reduce((sum, correction) => sum + correction.delta, 0))} {movement.item.unit}</small> : null}</td><td>{movement.actor.name}</td><td>{dateLabel(movement.createdAt)}</td><td>{movement.note || '—'}</td><td><div className="table-actions">{user && isStockManager(user.role) && movement.kind === 'ENTRY' && <button className="btn btn-small btn-secondary" disabled={busy} onClick={() => correctReceipt(movement)}>{(movement.corrections?.length ?? 0) > 0 ? 'Corriger' : 'Modifier / annuler'}</button>}{user && isStockManager(user.role) && movement.kind === 'ADJUSTMENT' && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
+      if (window.confirm(`Supprimer le mouvement ${movement.reference} ?`)) void perform?.(`/movements/${movement.id}`, {}, 'DELETE', 'Mouvement supprimé.');
+    }}>Supprimer</button>}</div></td></tr>)} />
   </section>;
 }
 
-function DocumentsPage({ documents, setPreview }: { documents: DocumentRecord[]; setPreview: (document: DocumentRecord) => void }) {
+function DocumentsPage({ documents, setPreview, user, busy, perform }: { documents: DocumentRecord[]; setPreview: (document: DocumentRecord) => void; user: User; busy: boolean; perform: (path: string, body: unknown, method?: string, successText?: string) => Promise<void> }) {
   return <section className="panel"><PanelTitle title="Documents de stock" detail="Chaque document est lié à une opération enregistrée." />
     <DataTable headers={['RÉFÉRENCE', 'TYPE', 'ARTICLE', 'SECTEUR', 'BÉNÉFICIAIRE / AUTEUR', 'DATE', 'ACTION']} empty="Aucun document n’est encore disponible." rows={documents.map((document) => {
       const item = document.movement?.item ?? document.request?.item;
       const sector = document.movement?.sector ?? document.request?.sector;
       const person = document.request?.requester.name ?? document.movement?.actor.name ?? '—';
-      return <tr key={document.id}><td><strong>{document.reference}</strong></td><td>{document.kind === 'RECEIPT' ? 'Bon de réception' : 'Décharge de retrait'}</td><td>{item?.name ?? '—'}</td><td>{sector?.establishment?.name} · {sector?.name}</td><td>{person}</td><td>{dateLabel(document.createdAt)}</td><td><button className="btn btn-small btn-secondary" onClick={() => setPreview(document)}>Aperçu / imprimer</button></td></tr>;
+      return <tr key={document.id}><td><strong>{document.reference}</strong></td><td>{document.kind === 'RECEIPT' ? 'Bon de réception' : 'Décharge de retrait'}</td><td>{item?.name ?? '—'}</td><td>{sector?.establishment?.name} · {sector?.name}</td><td>{person}</td><td>{dateLabel(document.createdAt)}</td><td><div className="table-actions"><button className="btn btn-small btn-secondary" onClick={() => setPreview(document)}>Aperçu / imprimer</button>{isStockManager(user.role) && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
+        if (window.confirm(`Supprimer le document ${document.reference} ?`)) void perform(`/documents/${document.id}`, {}, 'DELETE', 'Document supprimé.');
+      }}>Supprimer</button>}</div></td></tr>;
     })} />
   </section>;
 }
@@ -1238,7 +1251,10 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
         </fieldset>
         <p className="muted">Les alertes de ce secteur ne sont envoyées qu’aux comptes cochés.</p>
         {recipientFeedback && <p className="recipient-feedback" role="status">{recipientFeedback}</p>}
-        <button className="btn btn-primary" disabled={busy || !selectedAlertSector}>Enregistrer les destinataires</button>
+        <div className="table-actions"><button className="btn btn-primary" disabled={busy || !selectedAlertSector}>Enregistrer les destinataires</button>{selectedRecipients.length > 0 && <button type="button" className="btn btn-danger" disabled={busy} onClick={() => {
+          setSelectedRecipients([]);
+          window.localStorage.setItem(`aspt-alert-recipients:${selectedAlertSector}`, '[]');
+        }}>Retirer tous les destinataires</button>}</div>
       </form>
       {user.role === 'SUPER_ADMIN' && smtp && (
         <section className="smtp-settings-section">
