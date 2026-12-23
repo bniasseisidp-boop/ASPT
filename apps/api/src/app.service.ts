@@ -1151,13 +1151,9 @@ export class AppService {
       await transaction.passwordResetToken.deleteMany({});
       await transaction.twoFactorChallenge.deleteMany({});
       await transaction.loginAttempt.deleteMany({});
-      await transaction.authSession.deleteMany({ where: { userId: { not: superAdmin.id } } });
-      await transaction.userMembership.deleteMany({ where: { userId: { not: superAdmin.id } } });
-      await transaction.auditLog.deleteMany({});
       await transaction.item.deleteMany({});
       await transaction.sector.deleteMany({});
       await transaction.establishment.deleteMany({});
-      await transaction.user.deleteMany({ where: { id: { not: superAdmin.id } } });
       await transaction.alertSettings.update({
         where: { id: 1 },
         data: { dailyReminderTime: '08:00' },

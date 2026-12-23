@@ -1371,7 +1371,7 @@ function AuditPage({ entries, user, busy, perform }: { entries: AuditEntry[]; us
   const [resetConfirmed, setResetConfirmed] = useState(false);
   return <section className="panel"><PanelTitle title="Journal d’activité" detail="Événements consultables; aucun écran ne permet de les modifier ou de les supprimer." />
     {user.role === 'SUPER_ADMIN' && <div className="reset-system-panel">
-      <div><strong>Réinitialiser toute la plateforme</strong><p>Supprime les données de test : utilisateurs invités, articles, stocks, demandes, mouvements, documents, secteurs et établissements. Votre compte super administrateur et la configuration SMTP sont conservés.</p></div>
+      <div><strong>Réinitialiser toute la plateforme</strong><p>Supprime les données de test : articles, stocks, demandes, mouvements, documents, secteurs et établissements. Tous les comptes utilisateurs, vos affectations, votre compte super administrateur et la configuration SMTP sont conservés.</p></div>
       <button className="btn btn-danger" disabled={busy} onClick={() => { setResetOpen(true); setResetConfirmed(false); setResetPassword(''); }}>Réinitialiser la plateforme</button>
     </div>}
     <DataTable headers={['DATE', 'ACTEUR', 'ACTION', 'OBJET', 'IDENTIFIANT']} empty="Aucun événement enregistré." rows={entries.map((entry) => <tr key={entry.id}><td>{dateLabel(entry.createdAt)}</td><td>{entry.actor?.name ?? 'Système'}</td><td>{entry.action}</td><td>{entry.entity}</td><td>{entry.entityId ?? '—'}</td></tr>)} />
