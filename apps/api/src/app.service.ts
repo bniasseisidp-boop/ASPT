@@ -1144,8 +1144,8 @@ export class AppService {
 
     await this.prisma.$transaction(async (transaction) => {
       await transaction.document.deleteMany({});
-      await transaction.movement.deleteMany({});
       await transaction.stockRequest.deleteMany({});
+      await transaction.movement.deleteMany({});
       await transaction.stockLevel.deleteMany({});
       await transaction.stockAlertRecipient.deleteMany({});
       await transaction.passwordResetToken.deleteMany({});
