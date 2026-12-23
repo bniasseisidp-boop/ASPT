@@ -9,8 +9,10 @@ import {
   Post,
   Query,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { Role } from './generated/prisma/client.js';
 import { AppService } from './app.service.js';
 import { SessionGuard, type AuthenticatedRequest } from './auth.guard.js';
@@ -297,6 +299,30 @@ export class AppController {
   @Get('reports')
   reports(@Query('month') month: string, @Req() request: AuthenticatedRequest) {
     return this.appService.report(month, request);
+  }
+
+  @Get('reports/export.xls')
+  async exportReportExcel(
+    @Query('month') month: string,
+    @Req() request: AuthenticatedRequest,
+    @Res() response: Response,
+  ) {
+    const buffer = await this.appService.exportReportExcel(month, request);
+    response.setHeader('Content-Type', 'application/vnd.ms-excel');
+    response.setHeader('Content-Disposition', `attachment; filename="rapport-ASPT-${month}.xls"`);
+    response.send(buffer);
+  }
+
+  @Get('reports/export.pdf')
+  async exportReportPdf(
+    @Query('month') month: string,
+    @Req() request: AuthenticatedRequest,
+    @Res() response: Response,
+  ) {
+    const buffer = await this.appService.exportReportPdf(month, request);
+    response.setHeader('Content-Type', 'application/pdf');
+    response.setHeader('Content-Disposition', `attachment; filename="rapport-ASPT-${month}.pdf"`);
+    response.send(buffer);
   }
 
   @Roles(...ADMIN)

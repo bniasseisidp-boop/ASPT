@@ -1086,12 +1086,17 @@ function ReportsPage({ report, month, setMonth }: { report?: { month: string; mo
     URL.revokeObjectURL(url);
   }
 
-  function printReport(): void {
-    window.print();
+  function downloadReport(format: 'xls' | 'pdf'): void {
+    const link = document.createElement('a');
+    link.href = `/api/v1/reports/export.${format}?month=${encodeURIComponent(month)}`;
+    link.download = `rapport-ASPT-${month}.${format}`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
   }
 
   return <>
-    <div className="report-controls"><label htmlFor="report-month">Période</label><input id="report-month" type="month" value={month} onChange={(event) => setMonth(event.target.value)} /><span className="toolbar-spacer" /><button className="btn btn-secondary" disabled={!movements.length} onClick={downloadCsv}>Télécharger CSV</button><button className="btn btn-primary" onClick={printReport}>Imprimer / PDF</button></div>
+    <div className="report-controls"><label htmlFor="report-month">Période</label><input id="report-month" type="month" value={month} onChange={(event) => setMonth(event.target.value)} /><span className="toolbar-spacer" /><button className="btn btn-secondary" disabled={!movements.length} onClick={downloadCsv}>CSV</button><button className="btn btn-secondary" disabled={!movements.length} onClick={() => downloadReport('xls')}>Télécharger Excel</button><button className="btn btn-primary" disabled={!movements.length} onClick={() => downloadReport('pdf')}>Télécharger PDF</button></div>
     <section className="report-print-header">
       <img src="/logo-aspt.png" alt="Logo ASPT" />
       <div><span>Rapport mensuel de gestion des stocks</span><h2>Période : {month}</h2></div>

@@ -26,6 +26,7 @@ import type { AuthenticatedRequest } from './auth.guard.js';
 import { MailService } from './mail.service.js';
 import { StockAlertsService } from './stock-alerts.service.js';
 import { ConfigService } from '@nestjs/config';
+import PDFDocument from 'pdfkit';
 
 const ADMIN_ROLES: Role[] = [Role.SUPER_ADMIN, Role.ADMIN];
 const STOCK_ROLES: Role[] = [...ADMIN_ROLES, Role.STOCK_MANAGER];
@@ -993,6 +994,134 @@ export class AppService {
       orderBy: { createdAt: 'desc' },
     });
     return { month, movements };
+  }
+
+  async exportReportExcel(month: string, request: AuthenticatedRequest): Promise<Buffer> {
+    const { movements } = await this.report(month, request);
+    const entries = movements.filter((movement) => movement.kind === MovementKind.ENTRY).reduce((sum, movement) => sum + movement.quantity, 0);
+    const issues = movements.filter((movement) => movement.kind === MovementKind.ISSUE).reduce((sum, movement) => sum + movement.quantity, 0);
+    const adjustments = movements.filter((movement) => movement.kind === MovementKind.ADJUSTMENT).reduce((sum, movement) => sum + movement.delta, 0);
+    const escape = (value: string | number) => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+    const max = Math.max(1, entries, issues, Math.abs(adjustments));
+    const bars = [
+      ['Entrées', entries, Math.round(entries / max * 28)],
+      ['Sorties', issues, Math.round(issues / max * 28)],
+      ['Ajustements', Math.abs(adjustments), Math.round(Math.abs(adjustments) / max * 28)],
+    ];
+    const summaryRows = [
+      ['Période', month, 'Mois couvert par le rapport'],
+      ['Entrées enregistrées', entries, 'Quantités réceptionnées pendant la période'],
+      ['Sorties enregistrées', issues, 'Quantités remises aux bénéficiaires'],
+      ['Écart d’inventaire', adjustments, 'Somme des ajustements enregistrés'],
+      ['Nombre de mouvements', movements.length, 'Nombre total d’opérations listées'],
+    ];
+    const detailRows = movements.map((movement) =>
+      `<Row>
+        <Cell><Data ss:Type="String">${escape(movement.createdAt.toISOString().slice(0, 10))}</Data></Cell>
+        <Cell><Data ss:Type="String">${escape(movement.reference)}</Data></Cell>
+        <Cell><Data ss:Type="String">${escape(movement.kind)}</Data></Cell>
+        <Cell><Data ss:Type="String">${escape(movement.item.name)}</Data></Cell>
+        <Cell><Data ss:Type="String">${escape(movement.sector.establishment?.name ?? '')}</Data></Cell>
+        <Cell><Data ss:Type="String">${escape(movement.sector.name)}</Data></Cell>
+        <Cell><Data ss:Type="Number">${movement.quantity}</Data></Cell>
+        <Cell><Data ss:Type="Number">${movement.delta}</Data></Cell>
+        <Cell><Data ss:Type="String">${escape(movement.actor.name)}</Data></Cell>
+        <Cell><Data ss:Type="String">${escape(movement.note ?? '')}</Data></Cell>
+      </Row>`,
+    ).join('');
+    const histogramRows = bars.map(([label, value, length]) =>
+      `<Row><Cell><Data ss:Type="String">${escape(String(label))}</Data></Cell><Cell><Data ss:Type="Number">${value}</Data></Cell><Cell><Data ss:Type="String">${'■'.repeat(Number(length))}</Data></Cell></Row>`,
+    ).join('');
+    const xml = `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
+  <Styles><Style ss:ID="Header"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#173D6B" ss:Pattern="Solid"/><Alignment ss:Vertical="Center"/></Style><Style ss:ID="Title"><Font ss:Bold="1" ss:Size="14" ss:Color="#173D6B"/></Style></Styles>
+  <Worksheet ss:Name="Synthèse"><Table>
+    <Row ss:StyleID="Header"><Cell><Data ss:Type="String">Indicateur</Data></Cell><Cell><Data ss:Type="String">Valeur</Data></Cell><Cell><Data ss:Type="String">Explication</Data></Cell></Row>
+    ${summaryRows.map((row) => `<Row><Cell><Data ss:Type="String">${escape(row[0])}</Data></Cell><Cell><Data ss:Type="${typeof row[1] === 'number' ? 'Number' : 'String'}">${escape(String(row[1]))}</Data></Cell><Cell><Data ss:Type="String">${escape(String(row[2]))}</Data></Cell></Row>`).join('')}
+  </Table></Worksheet>
+  <Worksheet ss:Name="Histogramme"><Table>
+    <Row ss:StyleID="Header"><Cell><Data ss:Type="String">Indicateur</Data></Cell><Cell><Data ss:Type="String">Quantité</Data></Cell><Cell><Data ss:Type="String">Niveau</Data></Cell></Row>
+    ${histogramRows}
+  </Table></Worksheet>
+  <Worksheet ss:Name="Mouvements"><Table>
+    <Row ss:StyleID="Header"><Cell><Data ss:Type="String">Date</Data></Cell><Cell><Data ss:Type="String">Référence</Data></Cell><Cell><Data ss:Type="String">Type</Data></Cell><Cell><Data ss:Type="String">Article</Data></Cell><Cell><Data ss:Type="String">Établissement</Data></Cell><Cell><Data ss:Type="String">Secteur</Data></Cell><Cell><Data ss:Type="String">Quantité</Data></Cell><Cell><Data ss:Type="String">Variation</Data></Cell><Cell><Data ss:Type="String">Acteur</Data></Cell><Cell><Data ss:Type="String">Motif</Data></Cell></Row>
+    ${detailRows}
+  </Table></Worksheet>
+</Workbook>`;
+    return Buffer.from(xml, 'utf8');
+  }
+
+  async exportReportPdf(month: string, request: AuthenticatedRequest): Promise<Buffer> {
+    const { movements } = await this.report(month, request);
+    const entries = movements.filter((movement) => movement.kind === MovementKind.ENTRY).reduce((sum, movement) => sum + movement.quantity, 0);
+    const issues = movements.filter((movement) => movement.kind === MovementKind.ISSUE).reduce((sum, movement) => sum + movement.quantity, 0);
+    const adjustments = movements.filter((movement) => movement.kind === MovementKind.ADJUSTMENT).reduce((sum, movement) => sum + movement.delta, 0);
+
+    const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Rapport ASPT ${month}`, Author: 'ASPT' } });
+    const chunks: Buffer[] = [];
+    const result = new Promise<Buffer>((resolve, reject) => {
+      doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+    });
+
+    doc.rect(0, 0, doc.page.width, 78).fill('#173d6b');
+    doc.fillColor('#ffffff').fontSize(20).text('ASPT', 40, 28);
+    doc.fontSize(10).text('GESTION DE STOCK', 40, 52);
+    doc.fontSize(9).fillColor('#dbe7f0').text(`Rapport mensuel — ${month}`, 350, 52, { align: 'right', width: 205 });
+
+    doc.moveDown(3);
+    doc.fillColor('#173d6b').fontSize(16).text('Synthèse du mois');
+    doc.moveDown(0.5);
+    doc.fontSize(10).fillColor('#52616a');
+    doc.text(`Entrées : ${entries} quantité(s) reçue(s).`);
+    doc.text(`Sorties : ${issues} quantité(s) remise(s).`);
+    doc.text(`Écart d’inventaire : ${adjustments > 0 ? '+' : ''}${adjustments}.`);
+    doc.moveDown(1);
+
+    const max = Math.max(1, entries, issues, Math.abs(adjustments));
+    const chartRows = [
+      { label: 'Entrées', value: entries, color: '#70a982' },
+      { label: 'Sorties', value: issues, color: '#235d92' },
+      { label: 'Ajustements', value: Math.abs(adjustments), color: '#f3bc54' },
+    ];
+    doc.fillColor('#173d6b').fontSize(13).text('Histogramme des mouvements');
+    doc.moveDown(0.5);
+    chartRows.forEach((row, index) => {
+      const y = doc.y + index * 28;
+      doc.fillColor('#52616a').fontSize(9).text(row.label, 40, y, { width: 85 });
+      doc.rect(125, y + 2, 320 * (row.value / max), 14).fill(row.color);
+      doc.fillColor('#17211d').text(String(row.value), 452, y, { width: 50, align: 'right' });
+    });
+    doc.moveDown(4);
+
+    doc.fillColor('#173d6b').fontSize(13).text('Explication');
+    doc.moveDown(0.4);
+    doc.fillColor('#52616a').fontSize(9).text(
+      entries >= issues
+        ? `Les entrées (${entries}) dépassent les sorties (${issues}) pour la période. Vérifiez néanmoins les écarts d’inventaire et les niveaux restants.`
+        : `Les sorties (${issues}) dépassent les entrées (${entries}) pour la période. Un réapprovisionnement peut être nécessaire.`,
+    );
+    doc.moveDown(1);
+
+    doc.fillColor('#173d6b').fontSize(13).text('Détail des mouvements');
+    doc.moveDown(0.5);
+    if (movements.length === 0) {
+      doc.fillColor('#78858f').fontSize(9).text('Aucun mouvement enregistré pour cette période.');
+    } else {
+      movements.slice(0, 18).forEach((movement) => {
+        if (doc.y > 760) doc.addPage();
+        doc.fillColor('#17211d').fontSize(8).text(
+          `${movement.createdAt.toISOString().slice(0, 10)} | ${movement.reference} | ${movement.kind} | ${movement.item.name} | ${movement.quantity} | ${movement.delta > 0 ? '+' : ''}${movement.delta} | ${movement.sector.name}`,
+          { width: 515 },
+        );
+      });
+      if (movements.length > 18) doc.moveDown().fillColor('#78858f').text(`… ${movements.length - 18} mouvement(s) supplémentaire(s). Utilisez le fichier Excel pour la liste complète.`);
+    }
+
+    doc.end();
+    return result;
   }
 
   async listAudit(request: AuthenticatedRequest) {
