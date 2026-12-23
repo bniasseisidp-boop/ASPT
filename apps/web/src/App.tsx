@@ -1152,6 +1152,7 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
   const [selectedAlertSector, setSelectedAlertSector] = useState(sectors[0]?.id ?? '');
   const [selectedRecipients, setSelectedRecipients] = useState<string[]>([]);
   const [dailyReminderTime, setDailyReminderTime] = useState(alerts?.dailyReminderTime ?? '08:00');
+  const [deleteTarget, setDeleteTarget] = useState<{ kind: 'establishment' | 'sector'; id: string; name: string } | null>(null);
   useEffect(() => {
     const activeUserIds = new Set(users.filter((entry) => entry.active).map((entry) => entry.id));
     const serverRecipients = alerts?.recipients
@@ -1186,16 +1187,8 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
       }}><Field label="Établissement"><select name="establishmentId" required><option value="">Choisir un établissement</option>{establishments.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></Field><Field label="Nom du secteur"><input name="name" minLength={2} maxLength={120} required /></Field><button className="btn btn-primary" disabled={busy}>Ajouter le secteur</button></form>
     </section>
     <div className="content-grid">
-      <section className="panel"><PanelTitle title="Établissements" detail={`${establishments.length} établissement(s)`} /><DataTable headers={['NOM', 'SECTEURS', 'ACTION']} empty="Aucun établissement." rows={establishments.map((entry) => <tr key={entry.id}><td><strong>{entry.name}</strong></td><td>{entry.sectors.map((sector) => sector.name).join(', ') || 'Aucun secteur'}</td><td><button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
-        if (window.confirm(`Supprimer l’établissement « ${entry.name} » ? Cette action ne doit être faite qu’après retrait de ses secteurs et affectations.`)) {
-          void perform(`/establishments/${entry.id}`, {}, 'DELETE', 'Établissement supprimé.');
-        }
-      }}>Supprimer</button></td></tr>)} /></section>
-      <section className="panel"><PanelTitle title="Secteurs" detail={`${sectors.length} secteur(s)`} /><DataTable headers={['SECTEUR', 'ÉTABLISSEMENT', 'ACTION']} empty="Aucun secteur." rows={sectors.map((sector) => <tr key={sector.id}><td>{sector.name}</td><td>{sector.establishment?.name}</td><td><button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
-        if (window.confirm(`Supprimer le secteur « ${sector.name} » ?`)) {
-          void perform(`/sectors/${sector.id}`, {}, 'DELETE', 'Secteur supprimé.');
-        }
-      }}>Supprimer</button></td></tr>)} /></section>
+      <section className="panel"><PanelTitle title="Établissements" detail={`${establishments.length} établissement(s)`} /><DataTable headers={['NOM', 'SECTEURS', 'ACTION']} empty="Aucun établissement." rows={establishments.map((entry) => <tr key={entry.id}><td><strong>{entry.name}</strong></td><td>{entry.sectors.map((sector) => sector.name).join(', ') || 'Aucun secteur'}</td><td><button className="btn btn-small btn-danger" disabled={busy} onClick={() => setDeleteTarget({ kind: 'establishment', id: entry.id, name: entry.name })}>Supprimer</button></td></tr>)} /></section>
+      <section className="panel"><PanelTitle title="Secteurs" detail={`${sectors.length} secteur(s)`} /><DataTable headers={['SECTEUR', 'ÉTABLISSEMENT', 'ACTION']} empty="Aucun secteur." rows={sectors.map((sector) => <tr key={sector.id}><td>{sector.name}</td><td>{sector.establishment?.name}</td><td><button className="btn btn-small btn-danger" disabled={busy} onClick={() => setDeleteTarget({ kind: 'sector', id: sector.id, name: sector.name })}>Supprimer</button></td></tr>)} /></section>
     </div>
     <section className="panel form-panel">
       <PanelTitle title="Alertes email de stock bas" detail={alerts?.smtpConfigured ? 'Envoi email configuré par le super administrateur.' : 'En attente de la configuration du serveur email.'} />
@@ -1322,22 +1315,55 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
         </section>
       )}
     </section>
+    {deleteTarget && (
+      <div className="danger-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setDeleteTarget(null); }}>
+        <section className="danger-modal" role="dialog" aria-modal="true">
+          <span className="danger-modal-icon" aria-hidden="true">!</span>
+          <h2>Supprimer {deleteTarget.kind === 'establishment' ? 'l’établissement' : 'le secteur'} ?</h2>
+          <p><strong>{deleteTarget.name}</strong> sera archivé. La suppression échouera si des données ou affectations sont encore reliées.</p>
+          <div className="danger-modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={() => setDeleteTarget(null)}>Annuler</button>
+            <button type="button" className="btn btn-danger" disabled={busy} onClick={() => {
+              const path = deleteTarget.kind === 'establishment'
+                ? `/establishments/${deleteTarget.id}`
+                : `/sectors/${deleteTarget.id}`;
+              void perform(path, {}, 'DELETE', `${deleteTarget.kind === 'establishment' ? 'Établissement' : 'Secteur'} supprimé.`);
+              setDeleteTarget(null);
+            }}>Confirmer la suppression</button>
+          </div>
+        </section>
+      </div>
+    )}
   </>;
 }
 
 function AuditPage({ entries, user, busy, perform }: { entries: AuditEntry[]; user: User; busy: boolean; perform: (path: string, body: unknown, method?: string, successText?: string) => Promise<void> }) {
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetPassword, setResetPassword] = useState('');
+  const [resetConfirmed, setResetConfirmed] = useState(false);
   return <section className="panel"><PanelTitle title="Journal d’activité" detail="Événements consultables; aucun écran ne permet de les modifier ou de les supprimer." />
     {user.role === 'SUPER_ADMIN' && <div className="reset-system-panel">
       <div><strong>Réinitialiser toute la plateforme</strong><p>Supprime les données de test : utilisateurs invités, articles, stocks, demandes, mouvements, documents, secteurs et établissements. Votre compte super administrateur et la configuration SMTP sont conservés.</p></div>
-      <button className="btn btn-danger" disabled={busy} onClick={() => {
-        if (!window.confirm('Réinitialiser toute la plateforme ? Cette opération supprimera les données de test et ne pourra pas être annulée.')) return;
-        const password = window.prompt('Saisissez votre mot de passe super administrateur pour confirmer.');
-        if (!password) return;
-        if (!window.confirm('Dernière confirmation : tout effacer sauf votre compte super administrateur ?')) return;
-        void perform('/system/reset', { password }, 'POST', 'Plateforme réinitialisée. Votre compte super administrateur a été conservé.');
-      }}>Réinitialiser la plateforme</button>
+      <button className="btn btn-danger" disabled={busy} onClick={() => { setResetOpen(true); setResetConfirmed(false); setResetPassword(''); }}>Réinitialiser la plateforme</button>
     </div>}
     <DataTable headers={['DATE', 'ACTEUR', 'ACTION', 'OBJET', 'IDENTIFIANT']} empty="Aucun événement enregistré." rows={entries.map((entry) => <tr key={entry.id}><td>{dateLabel(entry.createdAt)}</td><td>{entry.actor?.name ?? 'Système'}</td><td>{entry.action}</td><td>{entry.entity}</td><td>{entry.entityId ?? '—'}</td></tr>)} />
+    {resetOpen && <div className="danger-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setResetOpen(false); }}>
+      <section className="danger-modal reset-modal" role="dialog" aria-modal="true">
+        <span className="danger-modal-icon" aria-hidden="true">!</span>
+        <h2>Réinitialiser toute la plateforme ?</h2>
+        <p>Cette opération supprimera les données de test, les comptes invités, les articles, stocks, demandes, mouvements, documents, secteurs et établissements. Votre compte super administrateur et la configuration SMTP sont conservés.</p>
+        <label className="field reset-password-field"><span>Mot de passe super administrateur</span><input type="password" value={resetPassword} onChange={(event) => setResetPassword(event.currentTarget.value)} autoComplete="current-password" minLength={14} required /></label>
+        <label className="check-field reset-confirm-field"><input type="checkbox" checked={resetConfirmed} onChange={(event) => setResetConfirmed(event.currentTarget.checked)} /><span>Je confirme que cette réinitialisation est définitive.</span></label>
+        <div className="danger-modal-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => setResetOpen(false)}>Annuler</button>
+          <button type="button" className="btn btn-danger" disabled={busy || !resetConfirmed || resetPassword.length < 14} onClick={() => {
+            void perform('/system/reset', { password: resetPassword }, 'POST', 'Plateforme réinitialisée. Votre compte super administrateur a été conservé.');
+            setResetOpen(false);
+            setResetPassword('');
+          }}>Réinitialiser définitivement</button>
+        </div>
+      </section>
+    </div>}
   </section>;
 }
 

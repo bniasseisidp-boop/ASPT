@@ -237,6 +237,15 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
 .reset-system-panel div { display: grid; gap: 4px; }
 .reset-system-panel strong { color: #873a35; font-size: 11px; }
 .reset-system-panel p { max-width: 760px; margin: 0; color: #8b6965; font-size: 9px; line-height: 1.55; }
+.danger-modal-backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; padding: 18px; background: rgb(12 25 36 / 48%); backdrop-filter: blur(3px); }
+.danger-modal { width: min(440px, 100%); padding: 24px; background: #fff; border: 1px solid #edd9d5; border-radius: 12px; box-shadow: 0 24px 80px rgb(10 30 45 / 24%); text-align: left; }
+.danger-modal-icon { display: grid; width: 42px; height: 42px; place-items: center; margin-bottom: 14px; color: #fff; background: #a63e3e; border-radius: 50%; font-size: 22px; font-weight: 800; }
+.danger-modal h2 { margin: 0 0 8px; font-size: 18px; }
+.danger-modal p { margin: 0 0 16px; color: #65747e; font-size: 10px; line-height: 1.65; }
+.danger-modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.reset-modal { width: min(500px, 100%); }
+.reset-password-field { margin-top: 10px; }
+.reset-confirm-field { margin-top: 13px; }
 
 .modal-backdrop { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; padding: 18px; background: rgb(12 25 36 / 45%); }
 .document-modal { display: flex; width: min(900px, 100%); max-height: 92vh; flex-direction: column; overflow: hidden; background: #fff; border-radius: 10px; box-shadow: 0 20px 70px rgb(0 0 0 / 20%); }
