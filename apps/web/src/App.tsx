@@ -918,10 +918,19 @@ function RequestsPage({ data, user, busy, perform }: { data: Record<string, unkn
         setSelectedSectorId('');
         setQuantity('');
       }}>
+        {(selectedItemId || selectedSectorId) && (
+          <div className={`stock-request-status ${quantityExceedsStock ? 'stock-request-status-error' : ''}`} role="status">
+            {selectedItemId && selectedSectorId
+              ? quantityExceedsStock
+                ? `Stock insuffisant : ${availableQuantity} ${selectedItem?.unit ?? ''} disponible(s).`
+                : `Disponible : ${availableQuantity} ${selectedItem?.unit ?? ''}.`
+              : 'Choisissez un article et un secteur pour vérifier le stock.'}
+          </div>
+        )}
         {adminOrManager && <Field label="Demandeur"><select name="requesterId"><option value="">Moi-même</option>{users.filter((entry) => entry.id !== user.id && entry.active).map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {entry.email}</option>)}</select></Field>}
         <Field label="Article"><select name="itemId" value={selectedItemId} onChange={(event) => { setSelectedItemId(event.currentTarget.value); setQuantity(''); }} required><option value="">Choisir un article</option>{items.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.unit}</option>)}</select></Field>
         <Field label="Secteur"><select name="sectorId" value={selectedSectorId} onChange={(event) => { setSelectedSectorId(event.currentTarget.value); setQuantity(''); }} required><option value="">Choisir un secteur</option>{sectors.map((sector) => <option key={sector.id} value={sector.id}>{sector.establishment?.name} · {sector.name}</option>)}</select></Field>
-        <Field label="Quantité souhaitée"><input name="quantity" type="number" min="1" max={availableQuantity} value={quantity} onChange={(event) => setQuantity(event.currentTarget.value)} required /><small aria-live="polite">{selectedItemId && selectedSectorId ? quantityExceedsStock ? `Stock insuffisant : ${availableQuantity} ${selectedItem?.unit ?? ''} disponible(s).` : `Disponible : ${availableQuantity} ${selectedItem?.unit ?? ''}.` : 'Choisissez un article et un secteur pour vérifier le stock.'}</small></Field>
+        <Field label="Quantité souhaitée"><input name="quantity" type="number" min="1" max={availableQuantity} value={quantity} onChange={(event) => setQuantity(event.currentTarget.value)} required /></Field>
         <Field label="Motif"><input name="note" maxLength={1000} /></Field>
         <button className="btn btn-primary" disabled={busy || availableQuantity < 1 || requestedQuantity < 1 || quantityExceedsStock}>Envoyer la demande</button>
       </form>
@@ -1082,6 +1091,7 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
   const alerts = data.alertSettings as AlertSettings | undefined;
   const smtp = data.smtpSettings as SmtpSettings | undefined;
   const [smtpConfigured, setSmtpConfigured] = useState(smtp?.configured ?? false);
+  const [smtpFeedback, setSmtpFeedback] = useState('');
   const [selectedAlertSector, setSelectedAlertSector] = useState(sectors[0]?.id ?? '');
   const [selectedRecipients, setSelectedRecipients] = useState<string[]>([]);
   const [dailyReminderTime, setDailyReminderTime] = useState(alerts?.dailyReminderTime ?? '08:00');
@@ -1186,8 +1196,12 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
                   }),
                 });
                 setSmtpConfigured(settings.configured);
+                setSmtpFeedback(settings.configured
+                  ? 'Configuration enregistrée avec succès.'
+                  : 'Configuration enregistrée, mais le test n’est pas encore disponible.');
               } catch (caught) {
                 setSmtpConfigured(false);
+                setSmtpFeedback(messageOf(caught));
               }
             })();
           }}>
@@ -1212,6 +1226,7 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
             <label className="check-field"><input name="clearCredentials" type="checkbox" /><span>Effacer l’identifiant et le mot de passe actuels</span></label>
             <button className="btn btn-primary" disabled={busy}>Enregistrer le SMTP</button>
           </form>
+          {smtpFeedback && <p className={`smtp-feedback ${smtpConfigured ? 'success' : 'error'}`} role="status">{smtpFeedback}</p>}
           <div className="smtp-test-row">
             <p>Le test envoie un email à l’adresse du super administrateur connecté.</p>
             <button className="btn btn-secondary" disabled={busy || !smtpConfigured} onClick={() => void perform('/super-admin/smtp-test', {}, 'POST', 'Email de test envoyé au super administrateur.')}>Envoyer un test</button>

@@ -168,6 +168,8 @@ input:focus, select:focus { border-color: #7aa4c7; box-shadow: 0 0 0 3px rgb(35 
 .panel-title p { margin: 4px 0 0; color: #87939b; font-size: 8px; }
 .form-panel { padding-bottom: 12px; }
 .inline-form { display: flex; flex-wrap: wrap; align-items: end; gap: 9px; padding: 0 14px; }
+.stock-request-status { width: 100%; margin: 0 0 2px; padding: 8px 10px; color: #376d48; background: #f0f7f1; border: 1px solid #dfecdf; border-radius: 7px; font-size: 9px; font-weight: 650; }
+.stock-request-status-error { color: #a63e3e; background: #fff0ef; border-color: #f2dddb; }
 .field { display: grid; min-width: 150px; flex: 1 1 145px; gap: 5px; }
 .field input, .field select { width: 100%; min-height: 34px; font-size: 9px; }
 .table-wrap { width: 100%; overflow-x: auto; }
@@ -226,6 +228,9 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
 .smtp-settings-section { margin: 12px 14px 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .smtp-test-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; }
 .smtp-test-row p { margin: 0; color: var(--muted); font-size: 9px; }
+.smtp-feedback { margin: 10px 14px 0; padding: 9px 11px; border-radius: 7px; font-size: 9px; }
+.smtp-feedback.success { color: #376d48; background: #f0f7f1; border: 1px solid #dfecdf; }
+.smtp-feedback.error { color: #a63e3e; background: #fff0ef; border: 1px solid #f2dddb; }
 
 .modal-backdrop { position: fixed; z-index: 30; inset: 0; display: grid; place-items: center; padding: 18px; background: rgb(12 25 36 / 45%); }
 .document-modal { display: flex; width: min(900px, 100%); max-height: 92vh; flex-direction: column; overflow: hidden; background: #fff; border-radius: 10px; box-shadow: 0 20px 70px rgb(0 0 0 / 20%); }
