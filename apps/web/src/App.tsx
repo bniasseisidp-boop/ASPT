@@ -838,6 +838,7 @@ function StockPage({ data, user, busy, perform }: { data: Record<string, unknown
   const [customUnit, setCustomUnit] = useState('');
   const [filter, setFilter] = useState('');
   const [entryItemId, setEntryItemId] = useState('');
+  const [stockDeleteTarget, setStockDeleteTarget] = useState<{ kind: 'item' | 'level'; id: string; name: string } | null>(null);
   const visibleItems = useMemo(() => items.filter((item) => !filter || `${item.name} ${item.category}`.toLowerCase().includes(filter.toLowerCase())), [items, filter]);
   return <>
     {isAdmin(user.role) && <section className="panel form-panel"><PanelTitle title="Ajouter un article" detail="Le catalogue est partagé par les établissements." />
@@ -892,15 +893,26 @@ function StockPage({ data, user, busy, perform }: { data: Record<string, unknown
     <section className="panel"><div className="toolbar"><input aria-label="Rechercher un article" placeholder="Rechercher un article…" value={filter} onChange={(event) => setFilter(event.target.value)} /><span className="toolbar-spacer" /><span>{stock.length} niveaux de stock · {items.length} articles</span></div>
       <DataTable headers={['ARTICLE', 'CATÉGORIE', 'SECTEUR', 'DISPONIBLE', 'SEUIL', 'ACTION']} empty="Aucun article n’est encore enregistré." rows={visibleItems.flatMap((item) => {
         const levels = stock.filter((level) => level.item.id === item.id);
-        return levels.length ? levels.map((level) => <tr key={level.id}><td><strong>{item.name}</strong><small>{item.unit}</small></td><td>{item.category}</td><td>{level.sector.establishment?.name} · {level.sector.name}</td><td className={level.quantity <= item.threshold ? 'warning-text' : ''}>{numberLabel(level.quantity)} {item.unit}</td><td>{numberLabel(item.threshold)} {item.unit}</td><td><div className="table-actions">{isStockManager(user.role) && level.quantity === 0 && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
-          if (window.confirm(`Supprimer la quantité zéro de « ${item.name} » dans ce secteur ?`)) void perform(`/stock/${level.id}`, {}, 'DELETE', 'Quantité supprimée.');
-        }}>Supprimer quantité</button>} {isAdmin(user.role) && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
-          if (window.confirm(`Supprimer l’article « ${item.name} » ?`)) void perform(`/items/${item.id}`, {}, 'DELETE', 'Article supprimé.');
-        }}>Supprimer article</button>}</div></td></tr>) : [<tr key={`${item.id}-empty`}><td><strong>{item.name}</strong><small>{item.unit}</small></td><td>{item.category}</td><td>—</td><td>0 {item.unit}</td><td>{numberLabel(item.threshold)} {item.unit}</td><td>{isAdmin(user.role) && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
-          if (window.confirm(`Supprimer l’article « ${item.name} » ?`)) void perform(`/items/${item.id}`, {}, 'DELETE', 'Article supprimé.');
-        }}>Supprimer article</button>}</td></tr>];
+        return levels.length ? levels.map((level) => <tr key={level.id}><td><strong>{item.name}</strong><small>{item.unit}</small></td><td>{item.category}</td><td>{level.sector.establishment?.name} · {level.sector.name}</td><td className={level.quantity <= item.threshold ? 'warning-text' : ''}>{numberLabel(level.quantity)} {item.unit}</td><td>{numberLabel(item.threshold)} {item.unit}</td><td><div className="table-actions">{isStockManager(user.role) && level.quantity === 0 && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => setStockDeleteTarget({ kind: 'level', id: level.id, name: item.name })}>Supprimer quantité</button>} {isAdmin(user.role) && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => setStockDeleteTarget({ kind: 'item', id: item.id, name: item.name })}>Supprimer article</button>}</div></td></tr>) : [<tr key={`${item.id}-empty`}><td><strong>{item.name}</strong><small>{item.unit}</small></td><td>{item.category}</td><td>—</td><td>0 {item.unit}</td><td>{numberLabel(item.threshold)} {item.unit}</td><td>{isAdmin(user.role) && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => setStockDeleteTarget({ kind: 'item', id: item.id, name: item.name })}>Supprimer article</button>}</td></tr>];
       })} />
     </section>
+    {stockDeleteTarget && <div className="danger-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setStockDeleteTarget(null); }}>
+      <section className="danger-modal" role="dialog" aria-modal="true">
+        <span className="danger-modal-icon" aria-hidden="true">!</span>
+        <h2>{stockDeleteTarget.kind === 'item' ? 'Supprimer l’article ?' : 'Supprimer la quantité ?'}</h2>
+        <p><strong>{stockDeleteTarget.name}</strong> sera supprimé selon les règles de sécurité. Les opérations liées restent conservées et peuvent bloquer la suppression.</p>
+        <div className="danger-modal-actions">
+          <button type="button" className="btn btn-secondary" onClick={() => setStockDeleteTarget(null)}>Annuler</button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={() => {
+            const path = stockDeleteTarget.kind === 'item'
+              ? `/items/${stockDeleteTarget.id}`
+              : `/stock/${stockDeleteTarget.id}`;
+            void perform(path, {}, 'DELETE', stockDeleteTarget.kind === 'item' ? 'Article supprimé.' : 'Quantité supprimée.');
+            setStockDeleteTarget(null);
+          }}>Confirmer</button>
+        </div>
+      </section>
+    </div>}
   </>;
 }
 
@@ -981,6 +993,7 @@ function MovementsPage({ movements, user, busy = false, perform }: {
   busy?: boolean;
   perform?: (path: string, body: unknown, method?: string, successText?: string) => Promise<void>;
 }) {
+  const [movementDeleteTarget, setMovementDeleteTarget] = useState<Movement | null>(null);
   function correctReceipt(movement: Movement): void {
     const currentQuantity = movement.quantity + (movement.corrections ?? []).reduce((sum, correction) => sum + correction.delta, 0);
     const raw = window.prompt('Nouvelle quantité totale reçue (0 pour annuler)', String(currentQuantity));
@@ -1004,9 +1017,18 @@ function MovementsPage({ movements, user, busy = false, perform }: {
   }
 
   return <section className="panel"><PanelTitle title="Historique des mouvements" detail={`${movements.length} opération(s) accessibles`} />
-    <DataTable headers={['RÉFÉRENCE', 'TYPE', 'ARTICLE', 'SECTEUR', 'QUANTITÉ', 'AUTEUR', 'DATE', 'MOTIF', 'ACTION']} empty="Aucun mouvement enregistré." rows={movements.map((movement) => <tr key={movement.id}><td><strong>{movement.reference}</strong></td><td><Status status={movement.kind} /></td><td>{movement.item.name}</td><td>{movement.sector.establishment?.name} · {movement.sector.name}</td><td className={movement.delta < 0 ? 'warning-text' : ''}>{movement.delta > 0 ? '+' : ''}{numberLabel(movement.delta)} {movement.item.unit}{movement.corrections?.length ? <small>Corrections : {numberLabel(movement.corrections.reduce((sum, correction) => sum + correction.delta, 0))} {movement.item.unit}</small> : null}</td><td>{movement.actor.name}</td><td>{dateLabel(movement.createdAt)}</td><td>{movement.note || '—'}</td><td><div className="table-actions">{user && isStockManager(user.role) && movement.kind === 'ENTRY' && <button className="btn btn-small btn-secondary" disabled={busy} onClick={() => correctReceipt(movement)}>{(movement.corrections?.length ?? 0) > 0 ? 'Corriger' : 'Modifier / annuler'}</button>}{user && isStockManager(user.role) && movement.kind === 'ADJUSTMENT' && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
-      if (window.confirm(`Supprimer le mouvement ${movement.reference} ?`)) void perform?.(`/movements/${movement.id}`, {}, 'DELETE', 'Mouvement supprimé.');
-    }}>Supprimer</button>}</div></td></tr>)} />
+    <DataTable headers={['RÉFÉRENCE', 'TYPE', 'ARTICLE', 'SECTEUR', 'QUANTITÉ', 'AUTEUR', 'DATE', 'MOTIF', 'ACTION']} empty="Aucun mouvement enregistré." rows={movements.map((movement) => <tr key={movement.id}><td><strong>{movement.reference}</strong></td><td><Status status={movement.kind} /></td><td>{movement.item.name}</td><td>{movement.sector.establishment?.name} · {movement.sector.name}</td><td className={movement.delta < 0 ? 'warning-text' : ''}>{movement.delta > 0 ? '+' : ''}{numberLabel(movement.delta)} {movement.item.unit}{movement.corrections?.length ? <small>Corrections : {numberLabel(movement.corrections.reduce((sum, correction) => sum + correction.delta, 0))} {movement.item.unit}</small> : null}</td><td>{movement.actor.name}</td><td>{dateLabel(movement.createdAt)}</td><td>{movement.note || '—'}</td><td><div className="table-actions">{user && isStockManager(user.role) && movement.kind === 'ENTRY' && <button className="btn btn-small btn-secondary" disabled={busy} onClick={() => correctReceipt(movement)}>{(movement.corrections?.length ?? 0) > 0 ? 'Corriger' : 'Modifier / annuler'}</button>}{user && isStockManager(user.role) && movement.kind === 'ADJUSTMENT' && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => setMovementDeleteTarget(movement)}>Supprimer</button>}</div></td></tr>)} />
+    {movementDeleteTarget && <div className="danger-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setMovementDeleteTarget(null); }}>
+      <section className="danger-modal" role="dialog" aria-modal="true">
+        <span className="danger-modal-icon" aria-hidden="true">!</span>
+        <h2>Supprimer le mouvement ?</h2>
+        <p><strong>{movementDeleteTarget.reference}</strong> sera supprimé uniquement s’il s’agit d’un ajustement isolé sans document ni demande liée.</p>
+        <div className="danger-modal-actions"><button type="button" className="btn btn-secondary" onClick={() => setMovementDeleteTarget(null)}>Annuler</button><button type="button" className="btn btn-danger" disabled={busy} onClick={() => {
+          void perform?.(`/movements/${movementDeleteTarget.id}`, {}, 'DELETE', 'Mouvement supprimé.');
+          setMovementDeleteTarget(null);
+        }}>Confirmer</button></div>
+      </section>
+    </div>}
   </section>;
 }
 
