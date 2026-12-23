@@ -1195,14 +1195,7 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
     const serverRecipients = alerts?.recipients
       .filter((entry) => entry.sectorId === selectedAlertSector && activeUserIds.has(entry.userId))
       .map((entry) => entry.userId) ?? [];
-    let recipientIds = serverRecipients;
-    try {
-      const saved = window.localStorage.getItem(`aspt-alert-recipients:${selectedAlertSector}`);
-      if (saved) recipientIds = (JSON.parse(saved) as string[]).filter((id) => activeUserIds.has(id));
-    } catch {
-      recipientIds = serverRecipients;
-    }
-    setSelectedRecipients(recipientIds);
+    setSelectedRecipients(serverRecipients);
   }, [alerts?.recipients, selectedAlertSector, users]);
   useEffect(() => {
     if (alerts?.dailyReminderTime) setDailyReminderTime(alerts.dailyReminderTime);
@@ -1248,7 +1241,6 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
       <form className="alert-recipient-form" onSubmit={(event) => {
         event.preventDefault();
         if (!selectedAlertSector) return;
-        window.localStorage.setItem(`aspt-alert-recipients:${selectedAlertSector}`, JSON.stringify(selectedRecipients));
         void (async () => {
           try {
             await api(`/alerts/sectors/${selectedAlertSector}/recipients`, {
@@ -1288,7 +1280,6 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
         {recipientFeedback && <p className="recipient-feedback" role="status">{recipientFeedback}</p>}
         <div className="table-actions"><button className="btn btn-primary" disabled={busy || !selectedAlertSector}>Enregistrer les destinataires</button>{selectedRecipients.length > 0 && <button type="button" className="btn btn-danger" disabled={busy} onClick={() => {
           setSelectedRecipients([]);
-          window.localStorage.setItem(`aspt-alert-recipients:${selectedAlertSector}`, '[]');
         }}>Retirer tous les destinataires</button>}</div>
       </form>
       {user.role === 'SUPER_ADMIN' && smtp && (

@@ -34,9 +34,14 @@ export class MailService {
       where: { id: 1 },
       select: { smtpConfigEncrypted: true },
     });
-    const configuration = stored?.smtpConfigEncrypted
-      ? this.decrypt(stored.smtpConfigEncrypted)
-      : undefined;
+    let configuration: SmtpConfiguration | undefined;
+    if (stored?.smtpConfigEncrypted) {
+      try {
+        configuration = this.decrypt(stored.smtpConfigEncrypted);
+      } catch {
+        configuration = undefined;
+      }
+    }
     return {
       configured: Boolean(configuration),
       host: configuration?.host ?? '',
