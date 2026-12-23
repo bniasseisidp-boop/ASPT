@@ -226,6 +226,7 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
 .recipient-list label input, .check-field input { width: 14px; height: 14px; min-height: 0; flex: 0 0 14px; margin: 0; padding: 0; accent-color: var(--primary); }
 .recipient-list label span { overflow-wrap: anywhere; }
 .recipient-list p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 9px; }
+.recipient-feedback { margin: 0; padding: 9px 11px; color: #376d48; background: #f0f7f1; border: 1px solid #dfecdf; border-radius: 7px; font-size: 9px; }
 .smtp-settings-section { margin: 12px 14px 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .smtp-test-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; }
 .smtp-test-row p { margin: 0; color: var(--muted); font-size: 9px; }

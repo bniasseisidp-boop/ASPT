@@ -1130,14 +1130,23 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
   const smtp = data.smtpSettings as SmtpSettings | undefined;
   const [smtpConfigured, setSmtpConfigured] = useState(smtp?.configured ?? false);
   const [smtpFeedback, setSmtpFeedback] = useState('');
+  const [recipientFeedback, setRecipientFeedback] = useState('');
   const [selectedAlertSector, setSelectedAlertSector] = useState(sectors[0]?.id ?? '');
   const [selectedRecipients, setSelectedRecipients] = useState<string[]>([]);
   const [dailyReminderTime, setDailyReminderTime] = useState(alerts?.dailyReminderTime ?? '08:00');
   useEffect(() => {
     const activeUserIds = new Set(users.filter((entry) => entry.active).map((entry) => entry.id));
-    setSelectedRecipients(alerts?.recipients
+    const serverRecipients = alerts?.recipients
       .filter((entry) => entry.sectorId === selectedAlertSector && activeUserIds.has(entry.userId))
-      .map((entry) => entry.userId) ?? []);
+      .map((entry) => entry.userId) ?? [];
+    let recipientIds = serverRecipients;
+    try {
+      const saved = window.localStorage.getItem(`aspt-alert-recipients:${selectedAlertSector}`);
+      if (saved) recipientIds = (JSON.parse(saved) as string[]).filter((id) => activeUserIds.has(id));
+    } catch {
+      recipientIds = serverRecipients;
+    }
+    setSelectedRecipients(recipientIds);
   }, [alerts?.recipients, selectedAlertSector, users]);
   useEffect(() => {
     if (alerts?.dailyReminderTime) setDailyReminderTime(alerts.dailyReminderTime);
@@ -1191,7 +1200,18 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
       <form className="alert-recipient-form" onSubmit={(event) => {
         event.preventDefault();
         if (!selectedAlertSector) return;
-        void perform(`/alerts/sectors/${selectedAlertSector}/recipients`, { userIds: selectedRecipients }, 'PATCH', 'Destinataires des alertes enregistrés.');
+        window.localStorage.setItem(`aspt-alert-recipients:${selectedAlertSector}`, JSON.stringify(selectedRecipients));
+        void (async () => {
+          try {
+            await api(`/alerts/sectors/${selectedAlertSector}/recipients`, {
+              method: 'PATCH',
+              body: JSON.stringify({ userIds: selectedRecipients }),
+            });
+            setRecipientFeedback('Destinataires enregistrés avec succès.');
+          } catch (caught) {
+            setRecipientFeedback(messageOf(caught));
+          }
+        })();
       }}>
         <Field label="Secteur">
           <select value={selectedAlertSector} onChange={(event) => setSelectedAlertSector(event.currentTarget.value)} required>
@@ -1217,6 +1237,7 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
           {users.every((entry) => !entry.active) && <p>Aucun compte actif disponible.</p>}
         </fieldset>
         <p className="muted">Les alertes de ce secteur ne sont envoyées qu’aux comptes cochés.</p>
+        {recipientFeedback && <p className="recipient-feedback" role="status">{recipientFeedback}</p>}
         <button className="btn btn-primary" disabled={busy || !selectedAlertSector}>Enregistrer les destinataires</button>
       </form>
       {user.role === 'SUPER_ADMIN' && smtp && (
