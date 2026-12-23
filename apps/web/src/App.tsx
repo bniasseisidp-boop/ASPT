@@ -1081,6 +1081,7 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
   const users = (data.users as User[] | undefined) ?? [];
   const alerts = data.alertSettings as AlertSettings | undefined;
   const smtp = data.smtpSettings as SmtpSettings | undefined;
+  const [smtpConfigured, setSmtpConfigured] = useState(smtp?.configured ?? false);
   const [selectedAlertSector, setSelectedAlertSector] = useState(sectors[0]?.id ?? '');
   const [selectedRecipients, setSelectedRecipients] = useState<string[]>([]);
   const [dailyReminderTime, setDailyReminderTime] = useState(alerts?.dailyReminderTime ?? '08:00');
@@ -1093,6 +1094,9 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
   useEffect(() => {
     if (alerts?.dailyReminderTime) setDailyReminderTime(alerts.dailyReminderTime);
   }, [alerts?.dailyReminderTime]);
+  useEffect(() => {
+    if (smtp?.configured) setSmtpConfigured(true);
+  }, [smtp?.configured]);
   return <>
     <section className="panel form-panel"><PanelTitle title="Ajouter un établissement" detail="Les établissements et secteurs sont gérés par l’administration." />
       <form className="inline-form" onSubmit={(event) => {
@@ -1161,21 +1165,31 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
       </form>
       {user.role === 'SUPER_ADMIN' && smtp && (
         <section className="smtp-settings-section">
-          <PanelTitle title="Configuration du serveur email" detail={smtp.configured ? 'Identifiants chiffrés sur le serveur.' : 'À configurer pour activer les envois automatiques.'} />
+          <PanelTitle title="Configuration du serveur email" detail={smtpConfigured ? 'Identifiants chiffrés sur le serveur.' : 'À configurer pour activer les envois automatiques.'} />
           <p className="muted">Le mot de passe ou code d’application est chiffré avec la clé du serveur et n’est jamais réaffiché.</p>
           <p className="muted">Saisissez l’hôte et le port SMTP de votre fournisseur. Pour le port 465, activez TLS ; pour le port 587, laissez cette option désactivée. Si une authentification est requise, indiquez l’identifiant et le code d’application fournis par votre messagerie, puis enregistrez et envoyez un test.</p>
           <form className="inline-form" onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
-            void perform('/super-admin/smtp-settings', {
-              host: form.get('host'),
-              port: Number(form.get('port')),
-              secure: form.get('secure') === 'on',
-              fromAddress: form.get('fromAddress'),
-              username: form.get('username'),
-              password: form.get('password'),
-              clearCredentials: form.get('clearCredentials') === 'on',
-            }, 'PATCH', 'Configuration email enregistrée de manière chiffrée.');
+            void (async () => {
+              try {
+                const settings = await api<SmtpSettings>('/super-admin/smtp-settings', {
+                  method: 'PATCH',
+                  body: JSON.stringify({
+                    host: form.get('host'),
+                    port: Number(form.get('port')),
+                    secure: form.get('secure') === 'on',
+                    fromAddress: form.get('fromAddress'),
+                    username: form.get('username'),
+                    password: form.get('password'),
+                    clearCredentials: form.get('clearCredentials') === 'on',
+                  }),
+                });
+                setSmtpConfigured(settings.configured);
+              } catch (caught) {
+                setSmtpConfigured(false);
+              }
+            })();
           }}>
             <Field label="Serveur SMTP"><input name="host" defaultValue={smtp.host} maxLength={253} required /></Field>
             <Field label="Port"><input
@@ -1200,7 +1214,7 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
           </form>
           <div className="smtp-test-row">
             <p>Le test envoie un email à l’adresse du super administrateur connecté.</p>
-            <button className="btn btn-secondary" disabled={busy || !smtp.configured} onClick={() => void perform('/super-admin/smtp-test', {}, 'POST', 'Email de test envoyé au super administrateur.')}>Envoyer un test</button>
+            <button className="btn btn-secondary" disabled={busy || !smtpConfigured} onClick={() => void perform('/super-admin/smtp-test', {}, 'POST', 'Email de test envoyé au super administrateur.')}>Envoyer un test</button>
           </div>
         </section>
       )}
