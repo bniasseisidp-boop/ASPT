@@ -312,17 +312,21 @@ export class AuthService {
       if (appOrigin) {
         const link = `${appOrigin}/reset-password?token=${encodeURIComponent(token)}`;
         const html = `
-          <div style="font-family:Arial,sans-serif;background:#f4f7fa;padding:32px;color:#17211d">
-            <div style="max-width:580px;margin:auto;background:#fff;border-radius:12px;padding:28px">
+          <div style="font-family:Arial,sans-serif;background:#edf3f7;padding:32px;color:#17211d">
+            <div style="max-width:580px;margin:auto;background:#fff;border-radius:14px;padding:30px;border:1px solid #dde7ee">
               <img src="${appOrigin}/logo-aspt.png" alt="ASPT" style="height:58px" />
-              <h1 style="font-size:22px;color:#173d6b">Réinitialisation du mot de passe</h1>
-              <p>Utilisez ce lien pour réinitialiser votre mot de passe ASPT.</p>
-              <p>Vous devrez saisir un code issu de votre application d’authentification.</p>
-              <p><a href="${link}" style="display:inline-block;padding:12px 18px;background:#235d92;color:#fff;text-decoration:none;border-radius:7px">Réinitialiser le mot de passe</a></p>
-              <p style="font-size:12px;color:#78858f">Ce lien expire dans 30 minutes. S’il ne vient pas de vous, ignorez cet email.</p>
+              <h1 style="font-size:24px;color:#173d6b;margin:20px 0 10px">Réinitialisation sécurisée</h1>
+              <p>Vous avez demandé à changer le mot de passe de votre compte ASPT.</p>
+              <p>Vous devrez confirmer votre identité avec le code à 6 chiffres de votre application d’authentification.</p>
+              <p style="margin:24px 0"><a href="${link}" style="display:inline-block;padding:14px 22px;background:#235d92;color:#fff;text-decoration:none;border-radius:8px;font-weight:700">Choisir un nouveau mot de passe</a></p>
+              <p style="font-size:12px;color:#78858f">Ce lien est personnel, expire dans 30 minutes et ne peut être utilisé qu’une fois. Si vous n’avez pas demandé cette modification, ignorez cet email.</p>
             </div>
           </div>`;
-        await this.mail.sendHtml([user.email], 'Réinitialisation de votre mot de passe ASPT', html);
+        try {
+          await this.mail.sendHtml([user.email], 'Réinitialisation de votre mot de passe ASPT', html);
+        } catch {
+          this.logger.warn(`Password reset email could not be sent for user ${user.id}.`);
+        }
       }
     }
     return { sent: true };

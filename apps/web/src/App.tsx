@@ -431,7 +431,11 @@ function App() {
       <main className="main-area">
         <header className="topbar">
           <div><span className="crumb">Gestion de stock <b>/</b> {pageTitles[page]}</span></div>
-          <div className="topbar-actions"><span className="role-pill">{roleTitles[user.role]}</span><button className="btn btn-quiet" onClick={() => void logout()}>Se déconnecter</button></div>
+          <div className="topbar-actions">
+            <span className="role-pill">{roleTitles[user.role]}</span>
+            <button className="btn btn-secondary" onClick={() => setPasswordChangeRequired(true)}>Changer le mot de passe</button>
+            <button className="btn btn-quiet" onClick={() => void logout()}>Se déconnecter</button>
+          </div>
         </header>
         <section className="page-content">
           <PageHeader title={pageTitles[page]} subtitle={pageSubtitle(page)} />
@@ -465,6 +469,12 @@ function pageSubtitle(page: PageId): string {
 function PasswordChangeScreen({ busy, onComplete }: { busy: boolean; onComplete: () => void }) {
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const passwordStrength = newPassword.length >= 16 && /[A-Z]/.test(newPassword) && /\d/.test(newPassword) && /[^A-Za-z0-9]/.test(newPassword)
+    ? 'Fort'
+    : newPassword.length >= 14
+      ? 'Moyen'
+      : 'À renforcer';
   return (
     <main className="password-change-screen">
       <section className="password-change-card">
@@ -481,6 +491,11 @@ function PasswordChangeScreen({ busy, onComplete }: { busy: boolean; onComplete:
           <form className="auth-form" onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
+            const confirmPassword = String(form.get('confirmPassword') ?? '');
+            if (String(form.get('newPassword')) !== confirmPassword) {
+              setError('La confirmation ne correspond pas au nouveau mot de passe.');
+              return;
+            }
             setError('');
             void api('/auth/change-password', {
               method: 'POST',
@@ -493,7 +508,10 @@ function PasswordChangeScreen({ busy, onComplete }: { busy: boolean; onComplete:
             <label htmlFor="currentPassword">Mot de passe actuel ou temporaire</label>
             <input id="currentPassword" name="currentPassword" type="password" autoComplete="current-password" minLength={14} maxLength={128} required />
             <label htmlFor="newPassword">Nouveau mot de passe</label>
-            <input id="newPassword" name="newPassword" type="password" autoComplete="new-password" minLength={14} maxLength={128} required />
+            <input id="newPassword" name="newPassword" type="password" autoComplete="new-password" minLength={14} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.currentTarget.value)} required />
+            <div className={`password-strength strength-${passwordStrength.toLowerCase().replace(' ', '-')}`}><span /><b>Force : {passwordStrength}</b></div>
+            <label htmlFor="confirmPassword">Confirmer le nouveau mot de passe</label>
+            <input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" minLength={14} maxLength={128} required />
             {error && <p className="form-error" role="alert">{error}</p>}
             <button className="btn btn-primary btn-block" disabled={busy}>Changer le mot de passe</button>
           </form>
@@ -506,6 +524,7 @@ function PasswordChangeScreen({ busy, onComplete }: { busy: boolean; onComplete:
 function ResetPasswordScreen({ token, busy, onCancel }: { token: string; busy: boolean; onCancel: () => void }) {
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
   return (
     <main className="password-change-screen">
       <section className="password-change-card">
@@ -521,6 +540,11 @@ function ResetPasswordScreen({ token, busy, onCancel }: { token: string; busy: b
           <form className="auth-form" onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
+            const confirmPassword = String(form.get('confirmPassword') ?? '');
+            if (String(form.get('password')) !== confirmPassword) {
+              setError('La confirmation ne correspond pas au nouveau mot de passe.');
+              return;
+            }
             setError('');
             void api('/auth/reset-password', {
               method: 'POST',
@@ -534,7 +558,9 @@ function ResetPasswordScreen({ token, busy, onCancel }: { token: string; busy: b
             <label htmlFor="resetCode">Code à 6 chiffres de votre application d’authentification</label>
             <input id="resetCode" name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" required />
             <label htmlFor="resetPassword">Nouveau mot de passe</label>
-            <input id="resetPassword" name="password" type="password" autoComplete="new-password" minLength={14} maxLength={128} required />
+            <input id="resetPassword" name="password" type="password" autoComplete="new-password" minLength={14} maxLength={128} value={newPassword} onChange={(event) => setNewPassword(event.currentTarget.value)} required />
+            <label htmlFor="resetConfirmPassword">Confirmer le nouveau mot de passe</label>
+            <input id="resetConfirmPassword" name="confirmPassword" type="password" autoComplete="new-password" minLength={14} maxLength={128} required />
             {error && <p className="form-error" role="alert">{error}</p>}
             <button className="btn btn-primary btn-block" disabled={busy}>Réinitialiser</button>
             <button type="button" className="text-button" onClick={onCancel}>Annuler</button>
@@ -560,6 +586,7 @@ function AuthScreen(props: {
 }) {
   const [forgotMode, setForgotMode] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
+  const [forgotError, setForgotError] = useState('');
   return (
     <main className="auth-screen">
       <section className="auth-visual">
@@ -635,10 +662,15 @@ function AuthScreen(props: {
                   <form className="auth-form" onSubmit={(event) => {
                     event.preventDefault();
                     const form = new FormData(event.currentTarget);
-                    void props.onForgotPassword(String(form.get('forgotEmail') ?? '')).then(() => setForgotSent(true));
+                    setForgotError('');
+                    void props.onForgotPassword(String(form.get('forgotEmail') ?? ''))
+                      .then(() => setForgotSent(true))
+                      .catch((caught) => setForgotError(messageOf(caught)));
                   }}>
                     <label htmlFor="forgotEmail">Adresse e-mail du compte</label>
                     <input id="forgotEmail" name="forgotEmail" type="email" autoComplete="email" maxLength={254} required />
+                    {forgotError && <p className="form-error" role="alert">{forgotError}</p>}
+                    {forgotSent && <p className="recovery-success">Si le compte existe et que l’email est configuré, un lien sécurisé vient d’être envoyé. Le lien expire dans 30 minutes.</p>}
                     <button className="btn btn-secondary btn-block" disabled={props.busy || forgotSent}>{forgotSent ? 'Demande envoyée si le compte existe' : 'Envoyer le lien de récupération'}</button>
                     <button type="button" className="text-button" onClick={() => { setForgotMode(false); setForgotSent(false); }}>Retour à la connexion</button>
                   </form>
