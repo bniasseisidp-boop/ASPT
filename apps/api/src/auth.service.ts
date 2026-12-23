@@ -198,6 +198,9 @@ export class AuthService {
       include: { user: true },
     });
     if (!challenge || challenge.expiresAt <= new Date() || challenge.attempts >= 5) {
+      if (challenge) {
+        await this.prisma.twoFactorChallenge.delete({ where: { id: challenge.id } });
+      }
       throw new UnauthorizedException('Code invalide ou expiré. Recommencez la connexion.');
     }
 
@@ -208,12 +211,21 @@ export class AuthService {
       this.config.getOrThrow<string>('APP_ENCRYPTION_KEY'),
     );
     if (!authenticator.check(dto.code, secret)) {
-      await this.prisma.twoFactorChallenge.update({
-        where: { id: challenge.id },
-        data: { attempts: { increment: 1 } },
-      });
+      const attempts = challenge.attempts + 1;
+      if (attempts >= 5) {
+        await this.prisma.twoFactorChallenge.delete({ where: { id: challenge.id } });
+      } else {
+        await this.prisma.twoFactorChallenge.update({
+          where: { id: challenge.id },
+          data: { attempts: attempts },
+        });
+      }
       await this.audit(challenge.userId, 'MFA_REJECTED', 'AuthSession', null, request);
-      throw new UnauthorizedException('Code de vérification incorrect.');
+      throw new UnauthorizedException(
+        attempts >= 5
+          ? 'Nombre maximum de tentatives atteint. Recommencez la connexion.'
+          : 'Code de vérification incorrect.',
+      );
     }
 
     const csrfToken = request.cookies?.[CSRF_COOKIE];

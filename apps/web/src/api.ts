@@ -41,20 +41,32 @@ export async function api<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const method = (options.method ?? 'GET').toUpperCase();
-  const headers = new Headers(options.headers);
-  headers.set('Accept', 'application/json');
-  if (options.body !== undefined) headers.set('Content-Type', 'application/json');
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
-    if (!csrfToken) await initializeCsrf();
-    headers.set('X-CSRF-Token', csrfToken);
+  async function sendRequest(): Promise<Response> {
+    const headers = new Headers(options.headers);
+    headers.set('Accept', 'application/json');
+    if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      if (!csrfToken) await initializeCsrf();
+      headers.set('X-CSRF-Token', csrfToken);
+    }
+    return fetch(`${API_ROOT}${path}`, {
+      ...options,
+      method,
+      headers,
+      credentials: 'include',
+    });
   }
 
-  const response = await fetch(`${API_ROOT}${path}`, {
-    ...options,
-    method,
-    headers,
-    credentials: 'include',
-  });
+  let response = await sendRequest();
+  if (response.status === 401) {
+    const firstBody = await response.clone().json().catch(() => undefined) as { message?: string } | undefined;
+    if (/jeton|sécurité|csrf|session/i.test(firstBody?.message ?? '')) {
+      csrfToken = '';
+      csrfInitialization = null;
+      await initializeCsrf();
+      response = await sendRequest();
+    }
+  }
   const contentType = response.headers.get('content-type') ?? '';
   const result: unknown = contentType.includes('application/json')
     ? await response.json()

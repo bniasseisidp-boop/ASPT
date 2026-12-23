@@ -286,7 +286,14 @@ function App() {
       setAuthChallenge(challenge);
       setNotice('');
     } catch (error) {
-      setAuthError(messageOf(error));
+      const text = messageOf(error);
+      setAuthError(text);
+      if (
+        error instanceof ApiError
+        && (error.status === 401 || /expiré|maximum|recommencez/i.test(text))
+      ) {
+        setAuthChallenge(null);
+      }
     } finally {
       setBusy(false);
     }
@@ -312,7 +319,15 @@ function App() {
       setAuthChallenge(null);
       setPage('dashboard');
     } catch (error) {
-      setAuthError(messageOf(error));
+      if (error instanceof ApiError && (error.status === 401 || error.status === 429)) {
+        const text = messageOf(error);
+        setAuthError(text);
+        if (/expiré|invalide|sécurité|jeton|maximum|recommencez/i.test(text)) {
+          setAuthChallenge(null);
+        }
+      } else {
+        setAuthError(messageOf(error));
+      }
     } finally {
       setBusy(false);
     }
