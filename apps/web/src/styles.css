@@ -204,6 +204,7 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
 .movement-mark.out { color: #a66a28; background: #fff4e8; }
 .report-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; color: #6b7981; font-size: 9px; }
 .report-controls input { min-height: 34px; }
+.report-print-header { display: none; }
 .movement-chart-panel { padding-bottom: 10px; }
 .movement-chart { display: flex; height: 190px; align-items: stretch; gap: 10px; overflow-x: auto; padding: 8px 16px 0; border-top: 1px solid #f0f2f4; }
 .movement-chart-column { display: flex; min-width: 46px; flex: 1 0 46px; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; }
@@ -339,6 +340,17 @@ td small { margin-top: 3px; color: #909ba2; font-size: 8px; }
   .document-preview { overflow: visible; padding: 0; background: #fff; }
   .receipt-document { width: 210mm; min-height: 297mm; margin: 0; padding: 25mm 10mm 10mm; box-shadow: none; page-break-after: always; }
   .receipt-document:last-child { page-break-after: auto; }
+
+  .page-heading, .topbar, .sidebar, .page-footer, .report-controls { display: none !important; }
+  .page-content { min-height: 0; padding: 12mm 10mm; }
+  .report-print-header { display: grid; grid-template-columns: 38mm 1fr auto; align-items: center; min-height: 25mm; margin-bottom: 8mm; border-bottom: 1px solid #cfd8de; }
+  .report-print-header img { width: 28mm; height: 21mm; object-fit: contain; }
+  .report-print-header div { display: grid; gap: 2mm; }
+  .report-print-header span { color: #667680; font-size: 8pt; }
+  .report-print-header h2 { margin: 0; font-size: 16pt; }
+  .report-print-header > strong { color: #235d92; letter-spacing: 2px; }
+  .metric-grid { grid-template-columns: repeat(3, 1fr); }
+  .panel { break-inside: avoid; box-shadow: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1044,8 +1044,46 @@ function ReportsPage({ report, month, setMonth }: { report?: { month: string; mo
   const entries = movements.filter((movement) => movement.kind === 'ENTRY').reduce((sum, movement) => sum + movement.quantity, 0);
   const issues = movements.filter((movement) => movement.kind === 'ISSUE').reduce((sum, movement) => sum + movement.quantity, 0);
   const adjustments = movements.filter((movement) => movement.kind === 'ADJUSTMENT').reduce((sum, movement) => sum + movement.delta, 0);
+
+  function downloadCsv(): void {
+    const header = ['Date', 'Référence', 'Type', 'Article', 'Catégorie', 'Établissement', 'Secteur', 'Quantité', 'Variation', 'Acteur', 'Note'];
+    const rows = movements.map((movement) => [
+      dateLabel(movement.createdAt),
+      movement.reference,
+      statusLabel(movement.kind),
+      movement.item.name,
+      movement.item.category,
+      movement.sector.establishment?.name ?? '',
+      movement.sector.name,
+      movement.quantity,
+      movement.delta,
+      movement.actor.name,
+      movement.note ?? '',
+    ]);
+    const escapeCell = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
+    const csv = [header, ...rows].map((row) => row.map(escapeCell).join(';')).join('\r\n');
+    const blob = new Blob(['\ufeff', csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `rapport-ASPT-${month}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function printReport(): void {
+    window.print();
+  }
+
   return <>
-    <div className="report-controls"><label htmlFor="report-month">Période</label><input id="report-month" type="month" value={month} onChange={(event) => setMonth(event.target.value)} /></div>
+    <div className="report-controls"><label htmlFor="report-month">Période</label><input id="report-month" type="month" value={month} onChange={(event) => setMonth(event.target.value)} /><span className="toolbar-spacer" /><button className="btn btn-secondary" disabled={!movements.length} onClick={downloadCsv}>Télécharger CSV</button><button className="btn btn-primary" onClick={printReport}>Imprimer / PDF</button></div>
+    <section className="report-print-header">
+      <img src="/logo-aspt.png" alt="Logo ASPT" />
+      <div><span>Rapport mensuel de gestion des stocks</span><h2>Période : {month}</h2></div>
+      <strong>ASPT</strong>
+    </section>
     <div className="metric-grid"><Metric title="Entrées enregistrées" value={entries} detail="Quantités réceptionnées" /><Metric title="Sorties enregistrées" value={issues} detail="Quantités remises" /><Metric title="Écart d’inventaire" value={adjustments} detail="Somme des corrections" /></div>
     <MovementsPage movements={movements} />
   </>;
