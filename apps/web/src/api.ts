@@ -63,6 +63,9 @@ export async function api<T>(
     const body = typeof result === 'object' && result !== null
       ? result as { message?: string | string[] }
       : undefined;
+    if (response.status >= 500) {
+      throw new ApiError('Le service est temporairement indisponible. Réessayez dans un instant.', response.status);
+    }
     const message = Array.isArray(body?.message)
       ? body.message.join(' ')
       : body?.message || 'La requête a échoué.';
