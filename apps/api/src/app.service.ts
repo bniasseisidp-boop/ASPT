@@ -146,6 +146,7 @@ export class AppService {
   async listUsers(request: AuthenticatedRequest) {
     if (!ADMIN_ROLES.includes(request.auth.role as Role)) throw new ForbiddenException();
     return this.prisma.user.findMany({
+      where: { deletedAt: null },
       select: {
         id: true,
         name: true,
@@ -352,6 +353,50 @@ export class AppService {
     }
     await this.audit(request, active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED', 'User', id);
     return user;
+  }
+
+  async deleteUser(id: string, request: AuthenticatedRequest) {
+    if (id === request.auth.userId) {
+      throw new ConflictException('Vous ne pouvez pas supprimer votre propre compte.');
+    }
+    const target = await this.prisma.user.findFirst({
+      where: { id, deletedAt: null },
+      select: { id: true, name: true, email: true, role: true },
+    });
+    if (!target) throw new NotFoundException('Utilisateur introuvable.');
+
+    if (target.role === Role.SUPER_ADMIN) {
+      const remainingSuperAdmins = await this.prisma.user.count({
+        where: { role: Role.SUPER_ADMIN, active: true, deletedAt: null, id: { not: id } },
+      });
+      if (remainingSuperAdmins === 0) {
+        throw new ConflictException('Vous ne pouvez pas supprimer le dernier super administrateur actif.');
+      }
+    }
+
+    await this.prisma.$transaction(async (transaction) => {
+      await transaction.authSession.updateMany({
+        where: { userId: id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await transaction.userMembership.deleteMany({ where: { userId: id } });
+      await transaction.stockAlertRecipient.deleteMany({ where: { userId: id } });
+      await transaction.twoFactorChallenge.deleteMany({ where: { userId: id } });
+      await transaction.passwordResetToken.deleteMany({ where: { userId: id } });
+      await transaction.user.update({
+        where: { id },
+        data: {
+          deletedAt: new Date(),
+          active: false,
+          name: '[Compte supprimé]',
+          email: `deleted-${randomBytes(12).toString('hex')}@deleted.invalid`,
+          passwordHash: randomBytes(64).toString('hex'),
+          totpSecretEncrypted: null,
+        },
+      });
+    });
+    await this.audit(request, 'USER_DELETED', 'User', id);
+    return { deleted: true };
   }
 
   async listItems(request: AuthenticatedRequest) {

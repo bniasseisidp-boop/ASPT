@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseUUIDPipe,
@@ -125,6 +126,15 @@ export class AppController {
     @Req() request: AuthenticatedRequest,
   ) {
     return this.appService.setUserActive(id, dto.active, request);
+  }
+
+  @Roles(...ADMIN)
+  @Delete('users/:id')
+  deleteUser(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.appService.deleteUser(id, request);
   }
 
   @Get('items')

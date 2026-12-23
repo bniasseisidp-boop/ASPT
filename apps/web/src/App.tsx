@@ -1034,7 +1034,11 @@ function TeamPage({ data, user, busy, perform }: { data: Record<string, unknown>
       </form>
     </section>
     <section className="panel"><PanelTitle title="Comptes utilisateurs" detail={`${users.length} compte(s)`} />
-      <DataTable headers={['NOM', 'E-MAIL', 'RÔLE', 'AFFECTATIONS', '2FA', 'ACCÈS']} empty="Aucun compte utilisateur." rows={users.map((entry) => <tr key={entry.id}><td><strong>{entry.name}</strong></td><td>{entry.email}</td><td>{roleTitles[entry.role]}</td><td>{entry.memberships.map((membership) => `${membership.establishment?.name ?? '—'}${membership.sector?.name ? ` · ${membership.sector.name}` : ''}`).join(', ') || 'Tous les établissements'}</td><td>{entry.id === user.id || entry.role === 'SUPER_ADMIN' ? 'Activée' : 'À configurer'}</td><td><button className="btn btn-small btn-secondary" disabled={busy || entry.id === user.id} onClick={() => void perform(`/users/${entry.id}/active`, { active: !entry.active }, 'PATCH', entry.active ? 'Compte désactivé et sessions révoquées.' : 'Compte réactivé.')}>{entry.active ? 'Désactiver' : 'Réactiver'}</button></td></tr>)} />
+      <DataTable headers={['NOM', 'E-MAIL', 'RÔLE', 'AFFECTATIONS', '2FA', 'ACCÈS']} empty="Aucun compte utilisateur." rows={users.map((entry) => <tr key={entry.id}><td><strong>{entry.name}</strong></td><td>{entry.email}</td><td>{roleTitles[entry.role]}</td><td>{entry.memberships.map((membership) => `${membership.establishment?.name ?? '—'}${membership.sector?.name ? ` · ${membership.sector.name}` : ''}`).join(', ') || 'Tous les établissements'}</td><td>{entry.id === user.id || entry.role === 'SUPER_ADMIN' ? 'Activée' : 'À configurer'}</td><td><div className="table-actions"><button className="btn btn-small btn-secondary" disabled={busy || entry.id === user.id} onClick={() => void perform(`/users/${entry.id}/active`, { active: !entry.active }, 'PATCH', entry.active ? 'Compte désactivé et sessions révoquées.' : 'Compte réactivé.')}>{entry.active ? 'Désactiver' : 'Réactiver'}</button>{entry.id !== user.id && <button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
+        if (window.confirm(`Supprimer définitivement l’accès du compte « ${entry.name} » ?`)) {
+          void perform(`/users/${entry.id}`, {}, 'DELETE', 'Compte supprimé et accès révoqué.');
+        }
+      }}>Supprimer</button>}</div></td></tr>)} />
     </section>
   </>;
 }

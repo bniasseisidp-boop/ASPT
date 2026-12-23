@@ -91,6 +91,7 @@ input:focus, select:focus { border-color: #7aa4c7; box-shadow: 0 0 0 3px rgb(35 
 .btn-primary { color: #fff; background: var(--primary); border-color: var(--primary); }
 .btn-primary:hover:not(:disabled) { background: var(--primary-dark); }
 .btn-secondary { background: #fff; }
+.btn-danger { color: #a63e3e; background: #fff5f4; border-color: #f0d1cd; }
 .btn-quiet { color: #65747e; background: transparent; border-color: transparent; }
 .btn-block { width: 100%; min-height: 43px; margin-top: 7px; }
 .btn-small { min-height: 29px; padding: 0 8px; font-size: 9px; }

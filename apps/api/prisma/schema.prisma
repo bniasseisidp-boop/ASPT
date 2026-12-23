@@ -46,6 +46,7 @@ model User {
   passwordHash          String               @db.VarChar(255)
   role                  Role                 @default(USER)
   active                Boolean              @default(true)
+  deletedAt             DateTime?
   totpSecretEncrypted   String?              @db.Text
   totpEnabled           Boolean              @default(false)
   mustChangePassword    Boolean              @default(false)
