@@ -134,6 +134,68 @@ export class AppService {
     }
   }
 
+  async deleteEstablishment(id: string, request: AuthenticatedRequest) {
+    const establishment = await this.prisma.establishment.findFirst({
+      where: { id, archivedAt: null },
+      select: { id: true, name: true },
+    });
+    if (!establishment) throw new NotFoundException('Établissement introuvable.');
+
+    const [activeSectors, memberships, sectors] = await Promise.all([
+      this.prisma.sector.count({ where: { establishmentId: id, archivedAt: null } }),
+      this.prisma.userMembership.count({ where: { establishmentId: id } }),
+      this.prisma.sector.findMany({
+        where: { establishmentId: id },
+        select: { id: true },
+      }),
+    ]);
+    if (activeSectors > 0 || memberships > 0) {
+      throw new ConflictException('Cet établissement est encore utilisé. Retirez ses secteurs et affectations avant la suppression.');
+    }
+    if (sectors.length > 0) {
+      throw new ConflictException('Cet établissement contient des secteurs. Supprimez-les avant l’établissement.');
+    }
+
+    await this.prisma.establishment.update({
+      where: { id },
+      data: { archivedAt: new Date() },
+    });
+    await this.audit(request, 'ESTABLISHMENT_DELETED', 'Establishment', id);
+    return { deleted: true };
+  }
+
+  async deleteSector(id: string, request: AuthenticatedRequest) {
+    const sector = await this.prisma.sector.findFirst({
+      where: { id, archivedAt: null },
+      select: { id: true, name: true, establishmentId: true },
+    });
+    if (!sector) throw new NotFoundException('Secteur introuvable.');
+
+    const [
+      stockLevels,
+      requests,
+      movements,
+      memberships,
+      alertRecipients,
+    ] = await Promise.all([
+      this.prisma.stockLevel.count({ where: { sectorId: id } }),
+      this.prisma.stockRequest.count({ where: { sectorId: id } }),
+      this.prisma.movement.count({ where: { sectorId: id } }),
+      this.prisma.userMembership.count({ where: { sectorId: id } }),
+      this.prisma.stockAlertRecipient.count({ where: { sectorId: id } }),
+    ]);
+    if (stockLevels + requests + movements + memberships + alertRecipients > 0) {
+      throw new ConflictException('Ce secteur est encore utilisé par des données ou des affectations. Il ne peut pas être supprimé.');
+    }
+
+    await this.prisma.sector.update({
+      where: { id },
+      data: { archivedAt: new Date() },
+    });
+    await this.audit(request, 'SECTOR_DELETED', 'Sector', id);
+    return { deleted: true };
+  }
+
   async listSectors(request: AuthenticatedRequest) {
     const sectorIds = await this.accessibleSectorIds(request);
     return this.prisma.sector.findMany({

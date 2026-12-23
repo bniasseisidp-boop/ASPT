@@ -55,6 +55,15 @@ export class AppController {
     return this.appService.createEstablishment(dto, request);
   }
 
+  @Roles(...ADMIN)
+  @Delete('establishments/:id')
+  deleteEstablishment(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.appService.deleteEstablishment(id, request);
+  }
+
   @Get('sectors')
   sectors(@Req() request: AuthenticatedRequest) {
     return this.appService.listSectors(request);
@@ -64,6 +73,15 @@ export class AppController {
   @Post('sectors')
   createSector(@Body() dto: CreateSectorDto, @Req() request: AuthenticatedRequest) {
     return this.appService.createSector(dto, request);
+  }
+
+  @Roles(...ADMIN)
+  @Delete('sectors/:id')
+  deleteSector(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.appService.deleteSector(id, request);
   }
 
   @Roles(...ADMIN)

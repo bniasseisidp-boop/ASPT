@@ -1121,8 +1121,16 @@ function AdminPage({ data, user, busy, perform }: { data: Record<string, unknown
       }}><Field label="Établissement"><select name="establishmentId" required><option value="">Choisir un établissement</option>{establishments.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></Field><Field label="Nom du secteur"><input name="name" minLength={2} maxLength={120} required /></Field><button className="btn btn-primary" disabled={busy}>Ajouter le secteur</button></form>
     </section>
     <div className="content-grid">
-      <section className="panel"><PanelTitle title="Établissements" detail={`${establishments.length} établissement(s)`} /><DataTable headers={['NOM', 'SECTEURS']} empty="Aucun établissement." rows={establishments.map((entry) => <tr key={entry.id}><td><strong>{entry.name}</strong></td><td>{entry.sectors.map((sector) => sector.name).join(', ') || 'Aucun secteur'}</td></tr>)} /></section>
-      <section className="panel"><PanelTitle title="Secteurs" detail={`${sectors.length} secteur(s)`} /><DataTable headers={['SECTEUR', 'ÉTABLISSEMENT']} empty="Aucun secteur." rows={sectors.map((sector) => <tr key={sector.id}><td>{sector.name}</td><td>{sector.establishment?.name}</td></tr>)} /></section>
+      <section className="panel"><PanelTitle title="Établissements" detail={`${establishments.length} établissement(s)`} /><DataTable headers={['NOM', 'SECTEURS', 'ACTION']} empty="Aucun établissement." rows={establishments.map((entry) => <tr key={entry.id}><td><strong>{entry.name}</strong></td><td>{entry.sectors.map((sector) => sector.name).join(', ') || 'Aucun secteur'}</td><td><button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
+        if (window.confirm(`Supprimer l’établissement « ${entry.name} » ? Cette action ne doit être faite qu’après retrait de ses secteurs et affectations.`)) {
+          void perform(`/establishments/${entry.id}`, {}, 'DELETE', 'Établissement supprimé.');
+        }
+      }}>Supprimer</button></td></tr>)} /></section>
+      <section className="panel"><PanelTitle title="Secteurs" detail={`${sectors.length} secteur(s)`} /><DataTable headers={['SECTEUR', 'ÉTABLISSEMENT', 'ACTION']} empty="Aucun secteur." rows={sectors.map((sector) => <tr key={sector.id}><td>{sector.name}</td><td>{sector.establishment?.name}</td><td><button className="btn btn-small btn-danger" disabled={busy} onClick={() => {
+        if (window.confirm(`Supprimer le secteur « ${sector.name} » ?`)) {
+          void perform(`/sectors/${sector.id}`, {}, 'DELETE', 'Secteur supprimé.');
+        }
+      }}>Supprimer</button></td></tr>)} /></section>
     </div>
     <section className="panel form-panel">
       <PanelTitle title="Alertes email de stock bas" detail={alerts?.smtpConfigured ? 'Envoi email configuré par le super administrateur.' : 'En attente de la configuration du serveur email.'} />

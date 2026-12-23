@@ -107,6 +107,36 @@ const stockManager = {
   get: vi.fn().mockReturnValue('test-agent'),
 } as unknown as AuthenticatedRequest;
 
+describe('AppService.deleteSector', () => {
+  it('refuses to delete a sector still used by stock data', async () => {
+    const prisma = {
+      sector: {
+        findFirst: vi.fn().mockResolvedValue({ id: 'sector-id', name: 'Licence 1', establishmentId: 'establishment-id' }),
+      },
+      stockLevel: { count: vi.fn().mockResolvedValue(1) },
+      stockRequest: { count: vi.fn().mockResolvedValue(0) },
+      movement: { count: vi.fn().mockResolvedValue(0) },
+      userMembership: { count: vi.fn().mockResolvedValue(0) },
+      stockAlertRecipient: { count: vi.fn().mockResolvedValue(0) },
+      auditLog: { create: vi.fn() },
+    };
+    const app = await Test.createTestingModule({
+      providers: [
+        AppService,
+        { provide: PrismaService, useValue: prisma },
+        { provide: MailService, useValue: {} },
+        { provide: StockAlertsService, useValue: {} },
+        { provide: ConfigService, useValue: { get: vi.fn().mockReturnValue('https://example.org') } },
+      ],
+    }).compile();
+    const service = app.get(AppService);
+
+    await expect(service.deleteSector('sector-id', stockManager)).rejects.toThrow(
+      'Ce secteur est encore utilisé par des données ou des affectations.',
+    );
+  });
+});
+
 describe('AppService.createRequest', () => {
   it('rejects a request greater than the available stock', async () => {
     const { service, transaction } = await requestServiceWithStock(2);
